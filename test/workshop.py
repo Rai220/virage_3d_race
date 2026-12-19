@@ -12,7 +12,7 @@ def check(page,url):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(7000)
     page.goto(url)
-    page.click('#explore')
+    page.click('header nav #explore')
     page.wait_for_selector('#pins button:visible')
     for model,expected in [('ldrc',12),('wltoys',13)]:
         page.click('[data-wmodel="'+model+'"]')

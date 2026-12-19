@@ -4,14 +4,20 @@ const knots = [0, .03, .1, .2, .35, .5, .65, .8, .9, 1]
 export const packs = {
   ldrc: {
     cells: 1, capacity: .5, r0: .092, rp: .038, tau: 1.8, cutoff: 3.04,
-    idle: .075, run: .98, load: 2.55, peak: 3.8, speed: 10/3.6,
+    idle: .075, run: .98, load: 2.55, peak: 3.8, speed: 11/3.6,
     curve: [3.20, 3.40, 3.56, 3.65, 3.72, 3.79, 3.88, 4, 4.1, 4.2]
   },
   wltoys: {
     cells: 2, capacity: .4, r0: .088, rp: .042, tau: 1.4, cutoff: 3.15,
-    idle: .085, run: 1.38, load: 5.25, peak: 7.2, speed: 30/3.6,
+    idle: .085, run: 1.38, load: 5.25, peak: 7.2, speed: 16.5/3.6,
     curve: [3.30, 3.52, 3.67, 3.73, 3.79, 3.84, 3.90, 4, 4.1, 4.2]
   }
+}
+
+// Club transmitters and gearing. Higher motor power changes torque, not the speed ceiling.
+export function ratedSpeed(cfg) {
+  if (cfg.model !== 'wltoys') return packs.ldrc.speed
+  return Number.isFinite(cfg.topKmh) ? Math.min(18, Math.max(15, cfg.topKmh)) / 3.6 : packs.wltoys.speed
 }
 
 function openCircuit(pack, soc) {
@@ -24,7 +30,7 @@ function openCircuit(pack, soc) {
 function publish(c, current, voltage) {
   c.current = current
   c.voltage = voltage
-  // The advertised top speed is with a fresh, loaded pack.
+  // Club speed limits refer to a fresh, loaded pack.
   const ratio = c.empty ? 0 : Math.min(1, voltage / (4 * c.battery.pack.cells))
   c.battery.factor = c.voltageFactor = ratio
   return ratio
@@ -56,7 +62,7 @@ export function stepBattery(c, input, dt) {
 
   // DC motor back EMF opposes the PWM voltage. Solve for pack current and
   // instantaneous IR drop together. No regenerative braking in this ESC model.
-  const emf = Math.sign(gas) * (c.u || 0) / (p.speed * motor * (1 - .22 * (c.damage || 0)))
+  const emf = Math.sign(gas) * (c.u || 0) / (ratedSpeed(cfg) * (1 - .22 * (c.damage || 0)))
   const ref = 4 * p.cells
   const sag = 1 + .55 * Math.max(0, 1 - c.soc / .25)
   const resistance = p.r0 * sag

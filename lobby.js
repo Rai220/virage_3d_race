@@ -1,3 +1,4 @@
+import {ratedSpeed} from './battery.js'
 import {createNet, defaultRelay} from './net.js'
 
 const modes = {
@@ -17,7 +18,7 @@ function configFor(c) {
   const wl = c.model === 'wltoys'
   return {
     name: cleanName(c.name) || 'Пилот',
-    model: wl ? 'wltoys' : 'ldrc',
+    model: wl ? 'wltoys' : 'ldrc', topKmh:ratedSpeed(c)*3.6,
     drive: ['fwd', 'rwd', 'awd'].includes(c.drive) ? c.drive : 'awd',
     charge: limit(c.charge,.15,1), power: limit(c.power, .2, 1), motor: limit(c.motor, .6, 1.4), grip: limit(c.grip, .6, 1.4),
     frontDiff: wl && c.frontDiff !== false, rearDiff: wl && c.rearDiff !== false, ai: 0

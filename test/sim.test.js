@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRace, pit, recover, specs, stepRace } from '../sim.js'
 import { tracks, getTrack } from '../tracks.js'
 
-// A flat dyno lane, with enough run-up for the 30 km/h car.
+// A flat dyno lane, with enough run-up to measure terminal speed from position.
 const straight = {
   length: 200, width: 1,
   sample(s) { return { s, x: s > 100 ? s - 200 : s, z: 0, k: 0, yaw: 0 } },
@@ -24,6 +24,27 @@ test('full throttle converges on stock speed, a proportional signal limits speed
     stepRace(race, [{ throttle: -1 }], 2)
     assert.ok(c.u < -.25 * specs[model].maxSpeed)
     near(c.d, 0)
+  }
+})
+
+test('club limits hold over a measured second, including boosted motors and stale saved setups', () => {
+  for (const [model, topKmh, expected] of [
+    ['ldrc', undefined, 11], ['ldrc', 30, 11], ['wltoys', undefined, 16.5],
+    ['wltoys', 15, 15], ['wltoys', 18, 18], ['wltoys', 30, 18],
+  ]) {
+    for (const motor of [1, 1.4]) {
+      const race = createRace(straight, [{model, motor, topKmh}])
+      const c = race.cars[0], controls = [{throttle: 1}]
+      let peak = 0, x7
+      for (let i=1; i<=960; i++) {
+        stepRace(race, controls)
+        peak = Math.max(peak, c.speed)
+        if(i===120 && model==='ldrc' && motor===1)assert.ok(c.x+.1<1.4)
+        if(i===840)x7=c.x
+      }
+      assert.ok(peak*3.6 <= expected + 1e-6)
+      near((c.x-x7)*3.6, expected, .025)
+    }
   }
 })
 
@@ -95,7 +116,8 @@ test('at a matched entry speed LDRC slides on both axles and can trip when grip 
     stepRace(race, [], .35)
     return { skid, lateral, flipped: c.flipped }
   }
-  const rigid = corner('ldrc', 10 / 3.6), sprung = corner('wltoys', 10 / 3.6)
+  const rigid = corner('ldrc', 11 / 3.6), sprung = corner('wltoys', 11 / 3.6)
+  assert.ok(corner('ldrc', 10 / 3.6).skid > .5)
   assert.ok(rigid.skid > .5 && rigid.lateral > 2 * sprung.lateral)
   assert.ok(rigid.flipped && !sprung.flipped)
   assert.ok(!corner('ldrc', 1.2).flipped)
@@ -167,7 +189,7 @@ test('impulse transfers momentum to a parked car', () => {
   assert.ok(a.impact > 0 && b.impact > 0)
 })
 
-test('two tuned WLtoys cannot pass through each other in a single tick at closing speed over 80 km/h', () => {
+test('collision stress test: externally imposed overspeed cannot tunnel through the other car', () => {
   const cfg = { model: 'wltoys', motor: 1.4 }
   const race = createRace(straight, [cfg, cfg])
   const [a, b] = race.cars

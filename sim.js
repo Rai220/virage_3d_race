@@ -1,13 +1,13 @@
 // SI units. Plan view +x,+z, clockwise yaw. Both pedals and servo take normalized RC signals.
-// Dimensions & stock speed: LD2801 / K989. Tire, motor response, CG and impact coefficients
+// LD2801 / K989 dimensions, club speed limits. Tire, motor response, CG and impact coefficients
 // are model parameters, not measurements of a particular chassis.
-import {initBattery, stepBattery} from './battery.js'
+import {initBattery, stepBattery, packs, ratedSpeed} from './battery.js'
 
 export const specs = {
-  ldrc:   { length: .168, width: .082, height: .057, wheelbase: .1024, maxSpeed: 10 / 3.6,
-            mass: .15, mu: .88, cg: .021, accel: 6.1, steer: .48, servo: 7.5, suspension: false },
-  wltoys: { length: .165, width: .080, height: .058, wheelbase: .098, maxSpeed: 30 / 3.6,
-            mass: .2, mu: 1.03, cg: .018, accel: 11.4, steer: .45, servo: 9.2, suspension: true },
+  ldrc:   { length: .168, width: .082, height: .057, wheelbase: .1024, maxSpeed: packs.ldrc.speed,
+            mass: .15, mu: .88, cg: .021, accel: 3.7, steer: .48, servo: 7.5, suspension: false },
+  wltoys: { length: .165, width: .080, height: .058, wheelbase: .098, maxSpeed: packs.wltoys.speed,
+            mass: .2, mu: 1.03, cg: .018, accel: 8.0, steer: .45, servo: 9.2, suspension: true },
 }
 const G = 9.81, TAU = 2 * Math.PI
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
@@ -20,7 +20,7 @@ function setup(cfg) {
   const model = cfg.model === 'wltoys' ? 'wltoys' : 'ldrc'
   return {
     ...cfg,
-    model,
+    model, topKmh: ratedSpeed(cfg) * 3.6,
     drive: ['awd', 'fwd', 'rwd'].includes(cfg.drive) ? cfg.drive : 'awd',
     frontDiff: model === 'wltoys' && cfg.frontDiff !== false,
     rearDiff: model === 'wltoys' && cfg.rearDiff !== false,
@@ -113,7 +113,7 @@ function damage(c, severity) {
 
 // A stripped drive skips teeth under load. It can still crawl over a nearby finish line.
 function topSpeed(c) {
-  const max = body(c).maxSpeed * c.config.motor * (1 - .22 * c.damage) * c.battery.factor
+  const max = ratedSpeed(c.config) * (1 - .22 * c.damage) * c.battery.factor
   return c.gearBroken ? Math.min(.84, max * .32) : max
 }
 
@@ -383,7 +383,7 @@ function pilot(race, c, dt) {
   const arenaPro = track.id === 'arena' && level === 3
   const corner = grip * (arenaPro ? .86 : [0, .21, .34, .55][level])
   const decel = grip * (arenaPro ? .70 : [0, .24, .35, .49][level])
-  let speed = Math.min(arenaPro ? 8.33 : [0, 1.18, 1.8, 3.2][level], max * .97)
+  let speed = arenaPro ? max * .97 : Math.min([0, 1.18, 1.8, 3.2][level], max * .97)
   const horizon = c.speed * .22 + c.speed ** 2 / (2 * decel) + .23
   for (let ahead = 0; ahead < horizon; ahead += .105) {
     const curvature = Math.abs(track.sample(c.s + ahead).k)
@@ -393,10 +393,12 @@ function pilot(race, c, dt) {
   const laneLimit = Math.min(.17, track.width / 2 - .106)
   const side = c.index % 2 ? 1 : -1
   let lane = side * .022 + .032 * (3 - level) * Math.sin(c.s * 2 + c.index)
+  let clear = arenaPro ? 1 : 0
   let near = .34 + c.speed * .25
   for (const r of race.cars) {
     if (r === c || r.finished || r.offTrack || r.repair > 0) continue
     const gap = signed(r.s - c.s, track.length)
+    if (arenaPro) clear = Math.min(clear, clamp((Math.abs(gap) - .5) / 1.6, 0, 1))
     if (gap < -.16 || gap > near) continue
     near = gap
     const pass = Math.abs(c.d - r.d) > .055 ? Math.sign(c.d - r.d) : Math.abs(r.d) > .02 ? -Math.sign(r.d) : side
@@ -406,10 +408,17 @@ function pilot(race, c, dt) {
     }
   }
   c.lane = approach(c.lane, lane, reaction * .45)
-  const look = clamp(.14 + .155 * c.speed, .18, arenaPro ? .98 : .62)
+  const look = clamp(.14 + (.155 + .045 * clear) * c.speed, .18, arenaPro ? .98 : .62)
   const p = track.sample(c.s + look)
-  const dx = p.x - Math.sin(p.yaw) * c.lane - c.x
-  const dz = p.z + Math.cos(p.yaw) * c.lane - c.z
+  let offset = c.lane
+  if (arenaPro) {
+    // Steer toward the inside of a wide turn, then unwind as the track straightens.
+    // Ease off the apex line in traffic to leave room for a pass.
+    const bend = signed(track.sample(p.s + .6).yaw - track.sample(p.s - .6).yaw)
+    offset += clear * clamp((max - 2.7) * .08, 0, .14 * track.width) * clamp(bend, -1, 1)
+  }
+  const dx = p.x - Math.sin(p.yaw) * offset - c.x
+  const dz = p.z + Math.cos(p.yaw) * offset - c.z
   const curvature = 2 * (dz * Math.cos(c.yaw) - dx * Math.sin(c.yaw)) / Math.max(.01, dx * dx + dz * dz)
   const spools = Number(!cfg.frontDiff && cfg.drive !== 'rwd') + Number(!cfg.rearDiff && cfg.drive !== 'fwd')
   const steering = Math.atan(curvature * b.wheelbase * (1 + .07 * spools))
@@ -468,7 +477,6 @@ export function stepRace(race, inputs = [], dt = 1 / 120) {
   const steps = Math.ceil(dt * 120)
   const h = dt / steps
   for (let i = 0; i < steps; i++) {
-    // Two tuned WLtoys cars can cover more than a body length head-on in 1/120 s.
     // Limit bumper motion per collision check to less than a contact disc radius.
     let parts = 1
     if (race.cars.length > 1) {

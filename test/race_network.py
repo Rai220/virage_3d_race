@@ -61,6 +61,7 @@ def open_pilot(browser, url, name, guest, errors):
         page.locator("#tune").click()
         page.locator('[data-drive="fwd"]').click()
         page.locator("#frontDiff").uncheck()
+        page.locator("#topKmh").select_option("18")
         page.locator("#done").click()
     else:
         page.locator("#track").click()
@@ -85,6 +86,7 @@ def launch(host, guest):
         assert [c["name"] for c in cars] == ["Тренер", "Дима"], cars
         assert [c["model"] for c in cars] == ["ldrc", "wltoys"], cars
         assert cars[1]["drive"] == "fwd" and not cars[1]["frontDiff"]
+        assert [c["topKmh"] for c in cars] == [11, 18], cars
         assert not any(c["ai"] for c in cars)
     assert host.evaluate("probe.ids") == guest.evaluate("probe.ids")
 

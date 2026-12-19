@@ -1,5 +1,6 @@
 // Stroke icons, on a common 24-unit grid.
 const glyph={
+  speed:'M3 18a10 10 0 1 1 18 0H3Zm9-3 5-7m-5-2v1M6 9l1 1m-3 4h1m14 0h1',
   usb:'M12 21V4m-3 2 3-4 3 4M5 10v4l7 4m6-8v2l-6 3M7 9a2 2 0 1 0-4 0 2 2 0 0 0 4 0Zm9-3h4v4h-4ZM14 20a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z',
   cube:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5',
   pit:'M20 5l-4 4-2-2 4-4a6 6 0 0 0-8 7L3 17a2.8 2.8 0 0 0 4 4l7-7a6 6 0 0 0 6-9Z',

@@ -33,6 +33,7 @@
     <div class="brand"><img src="assets/v.svg" alt=""><div>ВИРАЖ<small>RC СИМУЛЯТОР</small></div></div>
     <nav>
       <button class="active" id="home"><i data-icon="flag"></i>Заезд</button>
+      <button id="explore" aria-label="Устройство машины в 3D" aria-haspopup="dialog"><i data-icon="cube"></i><span>Устройство<span class="wideName"> машины</span></span></button>
       <button data-action="controls"><i data-icon="pad"></i>Управление</button>
       <button data-action="records"><i data-icon="trophy"></i>Рекорды</button>
     </nav>
@@ -48,15 +49,14 @@
       <div class="hero"><img id="hero" src="assets/ldrc.webp" alt="Жёлтая LDRC под номером 28" fetchpriority="high"></div>
       <div class="carTitle">
         <div class="eyebrow"><span></span>Ваша машина</div>
-        <div class="carName"><h1 id="model">LDRC</h1><b>1:28</b></div>
+        <div class="carName"><h1 id="model">LDRC</h1><b>1:28</b><span class="carLimit"><i data-icon="speed"></i><span id="speedLabel"></span></span></div>
         <div class="specs"><i data-icon="drive"></i><span id="driveName"></span><em></em><span id="diffName"></span></div>
       </div>
       <div class="carNav">
         <button id="prev" class="round" aria-label="Предыдущая машина"><i data-icon="left"></i></button>
         <div class="dots"><button data-car="ldrc" aria-label="LDRC"></button><button data-car="wltoys" aria-label="WLtoys"></button></div>
         <button id="next" class="round" aria-label="Следующая машина"><i data-icon="right"></i></button>
-        <button id="tune"><i data-icon="tune"></i>Настроить<span> машину</span></button>
-        <button id="explore"><i data-icon="cube"></i>Устройство в 3D</button>
+        <button id="tune"><i data-icon="tune"></i>Настроить машину</button>
       </div>
     </section>
     <section class="setup">

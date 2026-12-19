@@ -1,3 +1,4 @@
+import {ratedSpeed} from './battery.js'
 import {LapCoach} from './laps.js'
 import {tracks,getTrack} from './tracks.js'
 import {icons,icon} from './icons.js'
@@ -27,7 +28,7 @@ function load(key,init){
 function save(key,data){
   try{localStorage.setItem(storage+key,JSON.stringify(data))}catch{toast('Браузер не сохранил настройки')}
 }
-const stock=model=>({model,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
+const stock=model=>({model,topKmh:ratedSpeed({model})*3.6,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
 const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:4,crowd:true,
   sound:true,fps:false,quality:'auto',line:true,assist:false,ghost:true,controller:'auto',steer:1,
   ldrc:stock('ldrc'),wltoys:stock('wltoys'),...load('settings',{})}
@@ -38,6 +39,7 @@ if(!opt.pilotView){
 for(const m of Object.keys(models))opt[m]={...stock(m),...opt[m]}
 const records=load('records',[])
 const cfg=()=>opt[opt.model]
+const speedLabel=c=>'до '+Number((ratedSpeed(c)*3.6*c.power).toFixed(1)).toLocaleString('ru-RU')+' км/ч'
 const currentTrack=()=>getTrack(opt.track,opt.track==='virage'?opt.scale:1)
 const saveSettings=()=>save('settings',opt)
 const sfx=t=>{if(opt.sound)beep(t)}
@@ -82,7 +84,9 @@ modal.onclick=e=>{
   if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)back()
 }
 function list(items,key){
-  return Object.entries(items).map(([id,t])=>'<option value="'+id+'" '+(id==key?'selected':'')+'>'+t+'</option>').join('')
+  const options=Object.entries(items)
+  if(typeof key==='number')options.sort(([a],[b])=>Number(a)-Number(b))
+  return options.map(([id,t])=>'<option value="'+id+'" '+(id==key?'selected':'')+'>'+t+'</option>').join('')
 }
 const row=(name,control)=>'<label class="row"><span>'+name+'</span>'+control+'</label>'
 const check=(id,name,v)=>row(name,'<input id="'+id+'" type="checkbox" '+(v?'checked':'')+'>')
@@ -113,6 +117,7 @@ function sync(){
   $('hero').src='assets/'+opt.model+'.webp'
   $('hero').alt=models[opt.model]+' № 28'
   $('model').textContent=models[opt.model]
+  $('speedLabel').textContent=speedLabel(c)
   $('driveName').textContent=drives[c.drive]+' привод'
   const f=c.frontDiff&&c.drive!=='rwd',r=c.rearDiff&&c.drive!=='fwd'
   $('diffName').textContent=f&&r?'Два дифференциала':f?'Передний дифференциал':r?'Задний дифференциал':'Без дифференциалов'
@@ -160,20 +165,23 @@ $('track').onclick=()=>{
 $('tune').onclick=function tuning(){
   const c=cfg(), wl=opt.model==='wltoys'
   dialog('tune',models[opt.model]+' · '+(wl?'K989':'LD2801'),`
-    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · До ${Math.round(specs[opt.model].maxSpeed*3.6)} км/ч с завода<br>${wl?'Независимая подвеска · 2S · 400 мА·ч':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
+    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · <strong class="gold" id="speedLimit">${speedLabel(c)}</strong><br>${wl?'Независимая подвеска · 2S · 400 мА·ч':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
     <div class="label">Привод</div>
     <div class="seg">${Object.entries(drives).map(([d,t])=>'<button data-drive="'+d+'" class="'+(d===c.drive?'selected':'')+'">'+t+'</button>').join('')}</div>
     <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Отключите его, чтобы заблокировать ось.</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
-    <hr>${slider('power','Лимит газа',20,100,c.power)}
-    <p>Для первых кругов попробуйте ${wl?'25':'55'}%. Помощь с торможением включается в настройках.</p>
+    <hr>${wl?select('topKmh','Максимальная скорость',{'15':'15 км/ч','16.5':'16,5 км/ч','18':'18 км/ч'},c.topKmh):''}
+    ${slider('power','Лимит газа',20,100,c.power)}
+    <p>Для первых кругов попробуйте ${wl?'35':'55'}%. Помощь с торможением включается в настройках.</p>
     ${slider('charge','Заряд на старте',15,100,c.charge)}
     <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
-    <div class="presets"><button id="stock">Заводские</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
+    <div class="presets"><button id="stock">Клубные</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
   for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;saveSettings();tuning()}
   if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
-  bind('power motor grip charge'+(wl?' frontDiff rearDiff':''),c)
+  bind('power motor grip charge'+(wl?' frontDiff rearDiff topKmh':''),c,()=>{
+    $('speedLimit').textContent=speedLabel(c)
+  })
   $('sport').onclick=()=>{
-    opt[opt.model]={...stock(opt.model),motor:wl?1:1.1,grip:1.35}
+    opt[opt.model]={...stock(opt.model),topKmh:wl?18:specs.ldrc.maxSpeed*3.6,motor:wl?1:1.1,grip:1.35}
     saveSettings();tuning()
     content.querySelector('details').open=true
     $('sport').scrollIntoView({block:'nearest'})
@@ -236,15 +244,15 @@ function controlMenu(){
   $('done').onclick=back
 }
 function showRecords(){
-  const rows=records.slice().sort((a,b)=>a.time-b.time).map(r=>`<tr><td>${clean(r.track)}<br><small>${clean(r.model)} · ${clean(r.drive)}${r.help?' · помощь':''}</small></td><td>${fmt(r.time)}</td></tr>`).join('')
+  const rows=records.slice().sort((a,b)=>a.time-b.time).map(r=>`<tr><td>${clean(r.track)}<br><small>${clean(r.model)} · ${clean(r.drive)} · ${clean(r.limit||'прежняя версия')}${r.help?' · помощь':''}</small></td><td>${fmt(r.time)}</td></tr>`).join('')
   dialog('records','Личные рекорды',rows?`<p>Лучшие круги на этом устройстве. Время с помощью и без неё считается раздельно.</p><table><tr><th>Трасса и машина</th><th>Круг</th></tr>${rows}</table>`:'<p>Проедьте первый полный круг. Здесь появится лучшее время для каждой трассы и машины.</p>')
 }
 function record(c){
-  const t=race.track,key=[t.id,t.scale,c.config.model,c.config.drive,usedHelp].join('|')
+  const t=race.track,limit=speedLabel(c.config),key=[t.id,t.scale,c.config.model,c.config.drive,usedHelp,c.config.topKmh,c.config.power].join('|')
   const time=c.laps[c.laps.length-1]
   const old=records.find(x=>x.key===key)
   if(old&&old.time<=time)return
-  const entry={key,time,track:t.name+(t.scale!==1?' '+Math.round(100*t.scale)+'%':''),model:models[c.config.model],drive:c.config.drive.toUpperCase(),help:usedHelp}
+  const entry={key,time,limit,track:t.name+(t.scale!==1?' '+Math.round(100*t.scale)+'%':''),model:models[c.config.model],drive:c.config.drive.toUpperCase(),help:usedHelp}
   if(old)Object.assign(old,entry);else records.push(entry)
   save('records',records)
 }
@@ -309,7 +317,7 @@ function readInput(dt){
   const car=race.cars[player]
   // Optional RC training aid. Limit speed from the actual bend radius ahead, without steering.
   if(opt.assist&&inp.throttle>0&&!car.offTrack){
-    const b=specs[car.config.model], vmax=b.maxSpeed*car.config.power*car.config.motor
+    const b=specs[car.config.model], vmax=ratedSpeed(car.config)*car.config.power
     const v=car.speed, g=b.mu*car.config.grip*9.81
     let limit=Math.min(2.25,vmax)
     for(let d=0;d<.34+v*.2+v*v/g;d+=.062){
@@ -583,9 +591,9 @@ function results(){
     <button id="leave">Выйти в меню</button>`)
   $('export').onclick=()=>{
     const config=c.config
-    const lines=['Трасса;Длина, м;Модель;Привод;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
+    const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
     c.laps.forEach((time,i)=>{
-      const fields=[race.track.name,race.track.length.toFixed(3),models[config.model],config.drive,
+      const fields=[race.track.name,race.track.length.toFixed(3),models[config.model],config.drive,(ratedSpeed(config)*3.6).toFixed(1),
         +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,i+1,
         ...coach.sectors[i].map(s=>s.toFixed(3)),time.toFixed(3)]
       lines.push(fields.join(';').replaceAll('.',','))
