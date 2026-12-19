@@ -1,18 +1,27 @@
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
+import {PilotView} from './sight.js'
 import {specs} from './sim.js'
-import {transmitter,pilotSleeve,neighbour} from './pilot.js'
+import {transmitter,neighbour} from './pilot.js'
 const {cos,sin,PI,min,max}=Math
 const vs=`
 attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
 uniform vec3 eye,forward,right,up,pos,X,Y,Z;
-uniform vec2 lens; uniform float overview;
+uniform vec2 lens,sticks; uniform float overview;
 varying vec4 col; varying vec2 tex; varying float dist;
 void main() {
-  vec3 w=pos+X*p.x+Y*p.y+Z*p.z;
+  vec3 local=p;
+  if(tint.a>2.5){
+    // Wheel and finger motion around the right-facing local X axis.
+    float a=sticks.x*uv.x;
+    local.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*local.yz;
+    local.z+=sticks.y*uv.y;
+  }
+  vec3 w=pos+X*local.x+Y*local.y+Z*local.z;
   vec3 v=w-eye;
   float d=dot(v,forward);
   gl_Position=vec4(dot(v,right)*lens.x,dot(v,up)*lens.y,d*1.0004-mix(.012,.28,overview),d);
   col=tint; tex=uv; dist=d*(1.-overview);
+  if(tint.a>2.5)col.a=0.;
   if(tint.a>.5 && tint.a<1.5) {
     // Pools of light from fluorescent fixtures in the club hall.
     col.rgb*=.94+.085*cos(w.x*3.5+w.z*1.6)+.07*cos(w.z*5.8-w.x*1.7);
@@ -315,18 +324,20 @@ export function createRenderer(canvas){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
   makeAtlas(gl)
-  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
+  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
   const attrs=['p','tint','uv'].map(s=>gl.getAttribLocation(program,s))
   attrs.forEach(i=>gl.enableVertexAttribArray(i))
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL)
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
   gl.clearColor(.65,.70,.76,1)
-  const buffers=[]
+  const raceBuffers=[]
   let stage,guide,gate,shade,models,track,yaw,oldCam,marker
-  let radio,people,pan,look,zoom
-  function bake(m){
+  const pilotView=new PilotView()
+  let radio,people
+  function bake(m,persistent=false){
     const b=gl.createBuffer()
-    buffers.push(b);gl.bindBuffer(gl.ARRAY_BUFFER,b)
+    if(!persistent)raceBuffers.push(b)
+    gl.bindBuffer(gl.ARRAY_BUFFER,b)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.buf),gl.STATIC_DRAW)
     return {b,count:m.buf.length/9}
   }
@@ -344,16 +355,17 @@ export function createRenderer(canvas){
     gl.drawArrays(gl.TRIANGLES,0,count)
   }
   function setup(race){
-    buffers.forEach(b=>gl.deleteBuffer(b));buffers.length=0
+    raceBuffers.forEach(b=>gl.deleteBuffer(b));raceBuffers.length=0
     track=race.track
-    ;[stage,guide,gate]=road(track).map(bake)
+    ;[stage,guide,gate]=road(track).map(m=>bake(m))
     shade=bake(shadow())
     models=race.cars.map((c,i)=>{
       const {shell,chassis}=body(c.config,i)
       return {shell:bake(shell),chassis:bake(chassis)}
     })
-    radio=[...transmitter(Mesh),pilotSleeve(Mesh)].map(bake)
-    people=[bake(neighbour(Mesh,-1)),bake(neighbour(Mesh,1))]
+    // Only the rigid scene and car shells depend on the race.
+    radio??=transmitter(Mesh).map(m=>bake(m,true))
+    people??=[bake(neighbour(Mesh,-1),true),bake(neighbour(Mesh,1),true)]
     const ring=new Mesh()
     for(let i=0;i<28;i++){
       const v=(a,r)=>[cos(a*PI/14)*r,0,sin(a*PI/14)*r]
@@ -373,15 +385,11 @@ export function createRenderer(canvas){
     const lens=Math.min(2.24,aspect*2.9)
     gl.uniform2f(u.lens,lens/aspect,lens)
     const steer=input.steer||0,gas=input.throttle||0
-    const x=.021,y=-.329/lens,z=-.514
-    const turn=-steer*.69
-    draw(radio[0],x,y,z)
-    draw(radio[1],x,y,z,0,turn)
-    draw(radio[2],x+gas*.009,y-gas*.002,z)
-    const a=turn*.54
-    draw(radio[3],x+.037*(cos(turn)-cos(a)),y+.037*(sin(turn)-sin(a)),z,0,a)
-    draw(radio[4],x,y,z,0,0,0,0,Math.round(6*Math.abs(gas))*36)
-    draw(radio[5],x,y+.104*sin(a),z)
+    const x=.027,y=-(.298+pilotView.lean*.104)/lens,z=-.53
+    const turnIn=.24,tilt=.25
+    gl.uniform2f(u.sticks,-steer*.63,gas*.009)
+    draw(radio[0],x,y,z,turnIn,0,tilt)
+    draw(radio[1],x,y,z,turnIn,0,tilt,0,Math.round(9*Math.abs(gas))*36)
   }
   function render(race,index,cam,showLine,dt,ghost,input={},crowd=true){
     const c=race.cars[index],aspect=canvas.width/canvas.height
@@ -407,21 +415,10 @@ export function createRenderer(canvas){
       height+=min(.17,c.y)+min(.08,c.speed*.02)
       fov+=min(.09,c.speed*.02)
     }
-    const b=track.bounds,stationX=(b.minX+b.maxX)/2,stationZ=b.maxZ+.77
     if(cam===4){
-      // The pilot stays at the same point beside the course. Only the gaze moves.
-      x=stationX;z=stationZ;height=1.5;back=0
-      const dx=c.x-x+c.vx*.085,dz=c.z-z+c.vz*.085
-      const range=Math.hypot(dx,dz)
-      const wide=track.length>30
-      const yawGoal=-PI/2+Math.atan2(dx,Math.max(.08,-dz))*(wide?.96:.79)
-      const tiltGoal=-Math.atan2(1.5,range)-.052
-      const lensGoal=(wide?max(.245,min(.51,.23+1.04/range)):.50)/min(1,aspect**.52)
-      const f=switched?1:1-Math.exp(-dt*9)
-      pan=switched?yawGoal:pan+(yawGoal-pan)*f
-      look=switched?tiltGoal:look+(tiltGoal-look)*f
-      zoom=switched?lensGoal:zoom+(lensGoal-zoom)*f
-      heading=pan;tilt=look;fov=zoom
+      pilotView.update(race,c,aspect,crowd,dt,switched)
+      x=pilotView.x;z=pilotView.z;height=pilotView.y;back=0
+      heading=pilotView.heading;tilt=pilotView.tilt;fov=pilotView.fov
     }
     const co=cos(heading),si=sin(heading),cp=cos(tilt),sp=sin(tilt)
     gl.uniform1f(u.overview,cam>=2?1:0)
@@ -457,10 +454,9 @@ export function createRenderer(canvas){
       }
     }
     if(cam===4){
-      if(crowd)for(let i=0;i<race.cars.length-1;i++){
-        const side=i%2?1:-1, slot=Math.floor(i/2)
-        const lean=.039*sin(race.time*1.7+i)+side*max(0,side*(heading+PI/2)-.28)*.18
-        draw(people[i%2],stationX+side*(.67+slot*.53)+lean,0,stationZ-.095-.045*cos(race.time*1.8+i),-side*(.29+slot*.09),lean*.65)
+      for(let i=0;i<pilotView.people.length;i++){
+        const p=pilotView.people[i]
+        draw(people[i%2],p.x,0,p.z,p.yaw,p.pitch)
       }
       hands(aspect,input)
     }

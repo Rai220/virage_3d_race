@@ -5,8 +5,7 @@ const TAU=2*PI
 const add=(a,b,t=1)=>[a[0]+b[0]*t,a[1]+b[1]*t,a[2]+b[2]*t]
 const unit=a=>a.map(x=>x/(hypot(...a)||1))
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
-const rubber=0x161a21, carbon=0x303641, edge=0x4c5663, metal=0xb5c0c7, yellow=0xffc21a
-const skin=0xd99469,nail=0xf0b596
+const plasticGray=0x222833, rubber=0x161a21, carbon=0x303641, edge=0x4c5663, metal=0xb5c0c7, yellow=0xffc21a
 
 function tube(m,a,b,ra,rb,color,n=10){
   const d=unit(add(b,a,-1))
@@ -48,102 +47,301 @@ function rounded(m,x,y,z,w,h,d,bevel,col){
     m.quad(s[i],s[j],[x,y,z+d/2],[x,y,z+d/2],col,.95)
   }
 }
-function finger(m,points,rad,base=skin){
-  for(let j=1;j<points.length;j++){
-    const r=rad*(1-.06*j)
-    tube(m,points[j-1],points[j],r+.0005,r,base,8)
-    oval(m,...points[j],r,r,r,base,8,5)
+// Foreground model in millimetres. The origin is the wheel hub. +X points
+// to the driver's right, +Y up, -Z toward the car. Per-vertex joint weights
+// let the fingertips follow the foam rim without rotating the whole sleeve.
+const unitX=[1,0,0]
+const minus=(a,b)=>add(a,b,-1)
+const mix=(a,b,t)=>add(a,minus(b,a),t)
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+const skin=0xeba381
+const cloth=0x253551, cuff=0x1a263c
+function catmull(pts,k,t){
+  const p=pts[k-1]||pts[k],a=pts[k],b=pts[k+1],q=pts[k+2]||b
+  return a.map((v,i)=>v+.5*t*(b[i]-p[i]+t*(2*p[i]-5*v+4*b[i]-q[i]+t*(3*(v-b[i])+q[i]-p[i]))))
+}
+function face(m,a,b,c,d,col){
+  m.quad(a,b,c,d,col,1,3,[[a[4],a[5]],[b[4],b[5]],[c[4],c[5]],[d[4],d[5]]])
+}
+function band(m,lo,hi,col){
+  for(let i=0;i<lo.length;i++){
+    const j=(i+1)%lo.length
+    face(m,lo[i],hi[i],hi[j],lo[j],col)
   }
 }
-function forearm(m,elbow,wrist,sleeve,accent){
-  const d=add(wrist,elbow,-1)
-  const a=add(elbow,d,.72),b=add(elbow,d,.77),c=add(elbow,d,.86)
-  tube(m,elbow,a,.05,.041,sleeve,14)
-  tube(m,a,b,.042,.042,accent,14)
-  tube(m,b,c,.042,.037,carbon,14)
-  tube(m,c,wrist,.03,.029,skin,14)
+function point(p,brightness,wheel=0,gas=0){
+  return [p[0],p[1],p[2],brightness,wheel,gas]
 }
 
-// An RC pistol grip, held in the left hand. The steering axis points at the viewer.
-export function transmitter(Mesh){
-  const base=new Mesh(),wheel=new Mesh(),trigger=new Mesh(),hand=new Mesh(),meter=new Mesh()
-  const m=base
-  forearm(m,[-.24,-.152,.055],[-.119,-.067,-.009],0x232d42,yellow)
-  oval(m,-.096,-.055,-.023,.038,.044,.026,skin)
-  tube(m,[-.085,-.117,-.027],[-.06,.004,-.036],.022,.018,rubber)
-  tube(m,[-.091,-.116,-.027],[-.076,-.047,-.028],.023,.021,carbon)
-  rounded(m,-.039,.004,-.044,.179,.065,.061,.013,carbon)
-  rounded(m,-.046,.011,-.015,.139,.051,.008,.007,rubber)
-  rounded(m,-.067,.038,-.05,.10,.022,.050,.009,edge)
-  rounded(m,-.055,.046,-.049,.065,.004,.038,.002,rubber)
-  rounded(m,-.074,.009,-.010,.056,.033,.004,.004,edge)
-  rounded(m,-.074,.009,-.007,.05,.026,.002,.002,0x609291)
-  // LCD, trims, power LED and a short rubber antenna.
-  for(let i=0;i<6;i++)meter.box(-.093+.0047*i,.002,-.005,.003,.004+.002*i,.001,0x1e3335)
-  m.box(-.059,.002,-.005,.012,.009,.001,0x1b3436)
-  m.box(-.059,.004,-.004,.008,.005,.001,0xadeccd)
-  for(let i=0;i<3;i++)tube(m,[-.114,.018-i*.011,-.019],[-.114,.018-i*.011,-.009],.0035,.0035,i===0?0x71ef91:edge)
-  tube(m,[-.105,.042,-.050],[-.115,.066,-.055],.006,.005,rubber)
-  tube(m,[-.115,.066,-.055],[-.147,.100,-.064],.004,.003,rubber)
-  oval(m,-.147,.100,-.064,.003,.003,.003,rubber)
-  for(let i=0;i<2;i++){
-    const x=-.058+i*.027
-    tube(m,[x,.048,-.038],[x,.06,-.038],.008,.008,rubber)
-    tube(m,[x,.06,-.038],[x,.061,-.038],.007,.007,edge)
-    m.box(x,.061,-.041,.0017,.0005,.006,yellow)
+// A continuous elliptical loft with a transported section frame. Each row is
+// centre, two radii, wheel weight, trigger weight and local ambient light.
+function loft(m,rows,across,col,n=16,steps=3){
+  const surface=[]
+  let last,u=across
+  for(let i=0;i<(rows.length-1)*steps+1;i++){
+    const k=Math.min(rows.length-2,Math.floor(i/steps)),t=i/steps-k
+    const a=catmull(rows,k,t)
+    const tangent=unit(minus(catmull(rows,k,t+.02),catmull(rows,k,t-.02)))
+    u=unit(add(u,tangent,-dot(tangent,u)))
+    const v=cross(tangent,u)
+    const ring=[]
+    for(let j=0;j<n;j++){
+      const c=cos(TAU*j/n),s=sin(TAU*j/n)
+      const p=add(add(a,u,c*a[3]),v,s*a[4])
+      const norm=unit(add(u.map(x=>x*c/Math.max(.1,a[3])),v,s/Math.max(.1,a[4])))
+      let lit=.78+.255*norm[1]+.166*norm[2]-.094*norm[0]
+      if(col===skin){
+        // Occlusion from the transmitter housing above the left hand,
+        // contact with the foam and the hollows between fingers.
+        const wheelGap=hypot(Math.max(0,p[0]-11),Math.max(0,hypot(p[1],p[2])-28))
+        const under=Math.min(1,Math.max(0,(-p[1]-6)/51))
+        const around=Math.min(1,Math.max(0,(p[0]+110)/30))
+        if(p[0]<-20)lit*=(1-.33*(1-under)*around)
+        else lit*=1-.36*Math.exp(-wheelGap*.135)
+        lit+=.067*Math.pow(Math.max(0,norm[1]*.61+norm[2]*.79),12)
+      }
+      ring.push(point(p,lit*(a[7]??1),a[5],a[6]))
+    }
+    if(last)band(m,last,ring,Array.isArray(col)?col[Math.floor((i-1)/steps)]:col)
+    surface.push(ring)
+    last=ring
   }
-  m.box(-.065,-.018,-.009,.074,.003,.002,yellow)
-  for(let k=0;k<3;k++){
-    const x=-.097+k*.005
-    m.quad([x,-.015,-.008],[x+.003,-.015,-.008],[x+.006,-.01,-.008],[x+.003,-.01,-.008],metal)
+  return surface
+}
+
+// Follow the surface of the distal phalanx, including its taper at the tip.
+// Rings are sampled from the finger itself, so the nail does not clip on bends.
+function fingertip(m,surface,start,tip,side){
+  const n=surface[0].length
+  const at=(i,j)=>surface[i][(j+n)%n]
+  const centre=surface[start].reduce((p,v)=>add(p,v,1/n),[0,0,0])
+  const outward=unit(side)
+  let angle=0
+  for(let i=1;i<n;i++)if(dot(outward,at(start,i))>dot(outward,at(start,angle)))angle=i
+  const root=start-1.72,end=tip-3.6
+  function sample(v,t){
+    const j=Math.floor(t),i=Math.floor(v)
+    const sampleRing=k=>mix(at(k,j),at(k,j+1),t-j)
+    const p=mix(sampleRing(i),sampleRing(i+1),v-i)
+    const offset=unit(add(minus(p,centre),outward,7))
+    return point(add(p,offset,.34),surface[i][j%n][3]*1.05,surface[tip][0][4],surface[tip][0][5])
   }
-  tube(m,[-.085,-.024,-.032],[-.099,-.067,-.032],.004,.004,rubber)
-  tube(m,[-.099,-.067,-.032],[-.074,-.064,-.032],.004,.004,rubber)
-  for(let j=0;j<3;j++){
-    const y=-.067-j*.015,x=-.094-j*.002
-    finger(m,[[x-.01,y,-.032],[x,y,-.013],[x+.015,y-.002,-.004],[x+.025,y-.003,-.009]],.009-j*.00045)
+  let old
+  for(let k=0;k<=10;k++){
+    const r=k/10
+    const width=.107*n*(.91+.09*sin(PI*r))
+    const row=[]
+    for(let j=0;j<=8;j++){
+      const lateral=j/4-1
+      const v=root+(end-root)*r+lateral*lateral*(.74-1.45*r)
+      row.push(sample(v,n+angle+width*lateral))
+    }
+    if(old)for(let j=0;j<8;j++){
+      const col=k===10?0xffd7bb:k===1||!j||j===7?0xe39b7c:0xf3ad91
+      face(m,old[j],row[j],row[j+1],old[j+1],col)
+    }
+    old=row
   }
-  finger(m,[[-.106,-.056,-.004],[-.091,-.044,.004],[-.071,-.035,.006],[-.059,-.037,.003]],.013)
-  oval(m,-.062,-.033,.013,.009,.005,.002,nail,9,5)
-  // Throttle finger moves separately about the trigger hinge.
-  tube(trigger,[-.08,-.024,-.028],[-.092,-.054,-.028],.004,.005,yellow)
-  finger(trigger,[[-.11,-.046,-.036],[-.109,-.036,-.029],[-.102,-.034,-.017],[-.092,-.042,-.009]],.009)
-  tube(m,[0,0,-.036],[0,0,-.003],.044,.038,edge,28)
-  tube(m,[0,0,-.004],[0,0,.003],.036,.032,rubber,28)
-  // Foam tyre with chamfered shoulders, knurling, six machined spokes and index band.
-  function rim(i,r,z){const a=i*TAU/48;return [r*sin(a),r*cos(a),z,.85+.17*cos(a)-.09*sin(a)]}
-  for(let i=0;i<48;i++){
-    const ring=(r,z,R,Z,color,k=1)=>wheel.quad(rim(i,r,z),rim(i+1,r,z),rim(i+1,R,Z),rim(i,R,Z),color,k)
-    const strip=i===0||i===47
-    ring(.042,-.009,.042,.009,strip?yellow:rubber,i%2?.9:1.3)
-    ring(.042,.009,.039,.013,strip?yellow:0x42474c)
-    ring(.039,.013,.031,.013,strip?yellow:0x22252b)
-    ring(.031,.013,.028,.013,metal)
-    ring(.028,.013,.026,.006,edge)
+}
+function digit(m,path,radius,side,nail=true){
+  const length=path.length,last=path[length-1]
+  const f=unit(minus(last,path[length-2]))
+  const rows=[]
+  function section(p,r,a=1){
+    rows.push([p[0],p[1],p[2],r,r*.91,p[3],p[4],a])
+  }
+  const base=radius*.79
+  // The first ring is inside the palm. Creases lie just beyond each
+  // knuckle and gradually fade as the finger straightens.
+  const root=add(path[0],unit(minus(path[0],path[1])),.72*radius)
+  section([...root,path[0][3],path[0][4]],radius*.48,.82)
+  for(let i=0;i<length;i++){
+    const p=path[i],r=radius*(1-.20*i/(length-1))
+    if(i>0&&i<length-1){
+      section([...mix(p,path[i-1],.31),p[3],p[4]],r,1)
+      section(p,r*1.045,1.04)
+      section([...mix(p,path[i+1],.18),p[3],p[4]],r*.969,.9)
+      section([...mix(p,path[i+1],.31),p[3],p[4]],r*.98,.985)
+    }else section(p,r,i===0?.94:1)
+  }
+  const start=(rows.length-1)*2
+  for(const t of [.42,.76,.94,.99,1]){
+    section([...add(last,f,base*t),last[3],last[4]],base*Math.sqrt(1-t*t),1.03-t*.14)
+  }
+  const rings=loft(m,rows,unit(cross(unit(minus(path[1],path[0])),side)),skin,16,2)
+  if(nail)fingertip(m,rings,start,rings.length-1,side)
+}
+
+// One continuous cuff per arm. The seam and stripe share their edge vertices.
+function jacket(m,rows,across){
+  loft(m,rows,across,[cloth,cloth,yellow,cuff,cuff,cuff,cuff],22,2)
+}
+
+// The right wrist stays anchored. Rotation tapers out from the contact
+// patches on the thumb, index and middle finger across the metacarpals.
+function rightHand(m){
+  const across=[-.60,1,.17]
+  jacket(m,[[194,-116,112,48,45,0,0,.80],[150,-86,82,43,38,0,0,1],
+    [133,-74,72,41,35,0,0,1],[128,-70,69,41,35,0,0,1],
+    [119,-62,64,40,34,0,0,.85],[114,-58,61,40,34,0,0,1.15],
+    [112,-56,60,37,31,0,0,.84],[113,-57,60,25,21,0,0,.51]],across)
+  loft(m,[
+    [127,-69,75,29,25,0,0,.68],[106,-49,56,27,22,0,0,.79],
+    [95,-40,46,27,21,.04,0,.95],[82,-32,34,31,24,.14,0,1],
+    [69,-24,17,36,24,.29,0,1.04],[58,-17,0,37,22,.49,0,1],
+    [49,-13,-12,35,19,.63,0,.99],[44,-12,-17,28,12,.70,0,.94],
+    [42,-12,-20,19,6,.73,0,.84],[42,-12,-22,0,0,.73,0,.79]
+  ],across,skin,22)
+  // Thumb saddle, MCP, IP and pad on the near edge of the rim.
+  digit(m,[[78,-28,28,.19,0],[56,-23,28,.39,0],[35,-15,32,.68,0],
+    [18,-8,34,.93,0],[4,-3,34,1,0]],14,[.12,.23,1])
+  digit(m,[[57,2,5,.52,0],[41,15,-4,.68,0],[28,22,-15,.88,0],
+    [13,25,-22,1,0],[1,23,-18,1,0]],10.1,[.18,1,.12])
+  digit(m,[[55,-6,-5,.55,0],[39,2,-18,.74,0],[28,6,-30,.86,0],
+    [12,3,-37,.97,0],[1,0,-34,1,0]],9.5,[0,.6,-1])
+  digit(m,[[58,-19,-10,.48,0],[47,-15,-25,.63,0],[29,-12,-32,.77,0],
+    [18,-15,-28,.82,0],[16,-22,-21,.89,0]],8.8,[.5,.6,-1],false)
+  digit(m,[[66,-33,-7,.36,0],[52,-31,-19,.48,0],[39,-30,-23,.62,0],
+    [30,-32,-16,.71,0],[30,-34,-8,.73,0]],7.8,[.8,.1,-1],false)
+}
+function leftHand(m){
+  const across=[.24,1,.10]
+  jacket(m,[[-194,-109,112,55,48,0,0,.83],[-148,-87,92,45,39,0,0,1],
+    [-132,-75,83,43,36,0,0,1],[-127,-72,80,43,36,0,0,1],
+    [-115,-64,74,40,34,0,0,.83],[-111,-60,72,39,33,0,0,1.12],
+    [-109,-59,70,36,32,0,0,.78],[-111,-60,72,25,21,0,0,.52]],across)
+  loft(m,[[-120,-68,80,28,24,0,0,.6],[-101,-55,66,27,23,0,0,.81],
+    [-90,-51,56,32,24,0,0,1],[-81,-47,42,37,22,0,0,.99],
+    [-76,-48,25,34,19,0,0,.89],[-69,-49,11,29,14,0,0,.87],
+    [-64,-52,9,20,6,0,0,.8],[-64,-52,8,0,0,0,0,.77]],across,skin,20)
+  // Thumb against back of grip. Three fingers wrap around its front.
+  digit(m,[[-85,-49,43,0,0],[-80,-31,45,0,0],[-75,-18,44,0,0],
+    [-76,-12,31,0,0],[-76,-13,15,0,0]],13.5,[-.9,.4,.2],false)
+  for(let i=0;i<3;i++){
+    const y=-51-15*i,z=7+7*i
+    digit(m,[[-76,y+3,z+16,0,0],[-66,y+1,z-2,0,0],[-47,y,z-6,0,0],
+      [-32,y,z,0,0],[-27,y+1,z+18,0,0],[-36+i,y+2+1.5*i,z+34-1.6*i,0,0]],10.3-i*.59,[1,.25,.43])
+  }
+  // Index finger in the trigger guard. Its base stays in the palm.
+  digit(m,[[-79,-25,24,0,0],[-70,-27,-1,0,.2],[-59,-30,-18,0,.65],
+    [-41,-32,-17,0,.94],[-32,-34,-10,0,1]],9.35,[.7,.5,-.3])
+}
+function radioWheel(m){
+  const n=56
+  const rim=(i,r,x,br=1)=>{
+    const a=TAU*i/n
+    return point([x,r*cos(a),r*sin(a)],br*(.84+.17*cos(a)+.09*sin(a)),1)
+  }
+  for(let i=0;i<n;i++){
+    const strip=i===0||i===n-1
+    const ring=(r,x,R,X,col,k=1)=>face(m,rim(i,r,x,k),rim(i+1,r,x,k),rim(i+1,R,X,k),rim(i,R,X,k),col)
+    ring(0,-11,26,-11,plasticGray)
+    ring(26,-11,28,-9,strip?yellow:edge)
+    ring(28,-9,28,9,strip?yellow:rubber,i%2?.94:1.32)
+    ring(28,9,26,11,strip?yellow:edge)
+    ring(26,11,20,11,strip?yellow:carbon)
+    ring(20,11,18,11,metal)
+    ring(18,11,17,6,edge)
+    ring(17,6,0,6,0x090d13)
     if(i%8===0){
-      wheel.quad(rim(i-2,.009,.011),rim(i,.009,.011),rim(i+2,.028,.01),rim(i,.028,.01),metal)
-      wheel.quad(rim(i-1,.009,.0114),rim(i,.009,.0114),rim(i+2,.028,.0104),rim(i+1,.028,.0104),edge)
+      face(m,rim(i-2,6,10),rim(i,6,10),rim(i+2,18,9),rim(i,18,9),metal)
+      face(m,rim(i-1,6,10.3),rim(i,6,10.3),rim(i+2,18,9.3),rim(i+1,18,9.3),edge)
+    }
+    ring(7,7,7,11,carbon);ring(7,11,4,11,edge)
+    ring(4,11,3,12,yellow);ring(3,12,0,12,rubber)
+  }
+}
+function transmitterBody(m,screen,bar){
+  // Pistol grip slopes down and back toward the left wrist.
+  loft(m,[[-48,-134,56,21,23,0,0,.64],[-48,-98,43,17,19,0,0,.94],
+    [-48,-62,29,16,17,0,0,1],[-48,-25,19,17,21,0,0,.85],[-48,1,18,22,28,0,0,.63]],
+    unitX,rubber)
+  for(let i=0;i<6;i++){
+    const y=-47-i*8
+    rounded(m,-48,y,41+i*3,21,3,2,.8,plasticGray)
+  }
+  rounded(m,-48,-131,23,68,28,122,6,carbon)
+  rounded(m,-48,-141,23,69,9,123,3,rubber)
+  // Moulded shell. Sections run nose to tail in the Z direction.
+  const profile=[[-76,8,25,9],[-68,9,28,19],[-32,10,29,22],[7,13,29,26],
+    [24,19,32,29],[62,12,36,16],[73,12,35,11]]
+  let prev
+  for(const [z,y,w,h] of profile){
+    const k=Math.min(h*.52,6)
+    const ring=[[-w+k,-h],[-w,-h+k],[-w,h-k],[-w+k,h],[w-k,h],[w,h-k],[w,-h+k],[w-k,-h]]
+      .map(([a,b])=>[-44+a,y+b,z])
+    for(let j=0;j<8;j++){
+      const i=(j+1)%8
+      if(prev)m.quad(prev[j],ring[j],ring[i],prev[i],j===7?rubber:carbon,[.7,.83,1.36,1.14,1.43,.87,.68,.68][j])
+      if(z===73||z===-76)m.quad(ring[j],ring[i],[-44,y,z],[-44,y,z],plasticGray)
+    }
+    prev=ring
+  }
+  rounded(m,-44,11,72,59,17,5,3,0x15191e)
+  rounded(m,-44,19,74,57,2,2,1,yellow)
+  for(let j=0;j<5;j++)m.box(-44,4+2.3*j,75,34,.9,1.1,carbon)
+  for(const k of [-1,1]){
+    const x=-44+k*25
+    tube(m,[x,11,74],[x,11,75.5],2.2,2.2,edge,12)
+    m.box(x,10.6,75.6,2.7,.8,.4,rubber)
+  }
+  // The operator looks down onto a slanted display, never into the wheel hub.
+  rounded(screen,0,0,0,75,49,7,5,plasticGray)
+  rounded(screen,0,1,3,69,41,3,3,edge)
+  rounded(screen,0,1,4.5,66,38,1.5,2,0x101821)
+  rounded(screen,-5,1,5.1,48,30,.8,1,0x8cbab2)
+  for(let i=0;i<9;i++){
+    screen.box(-25+i*3,-9,5.7,2,11+i*.92,.25,0x729b95)
+    bar.box(-25+i*3,-9,6,2,11+i*.92,.23,0x153d41)
+  }
+  screen.box(10,4,5.8,9,7,.3,0x204549)
+  screen.box(10,5,6,7,5,.3,0xa3eacb)
+  screen.box(15,6,6,1.4,3,.3,0x204549)
+  for(let j=0;j<3;j++)screen.box(10,-3-3*j,6,10-j*2,1.5,.3,0x274247)
+  for(let j=0;j<3;j++){
+    tube(screen,[26,11-j*10,5],[26,11-j*10,6.5],3,2.75,edge,14)
+    tube(screen,[26,11-j*10,6.5],[26,11-j*10,7],2,2,j?plasticGray:0x63ed95,14)
+  }
+  for(const obj of [screen,bar]){
+    for(let j=0;j<obj.buf.length;j+=9){
+      const y=obj.buf[j+1],z=obj.buf[j+2]
+      obj.buf[j]-=44
+      obj.buf[j+1]=36+y*.57+z*.82
+      obj.buf[j+2]=46-y*.82+z*.57
     }
   }
-  tube(wheel,[0,0,.005],[0,0,.012],.012,.011,carbon,16)
-  tube(wheel,[0,0,.012],[0,0,.013],.006,.006,yellow,6)
-  tube(wheel,[0,0,.013],[0,0,.014],.003,.003,rubber,6)
-  // Thumb and index grip the right edge, the other fingers curl behind it.
-  oval(hand,.088,-.037,.003,.041,.044,.025,skin)
-  for(let j=0;j<3;j++){
-    const x=.067+.008*j,y=-.004-.013*j
-    finger(hand,[[.091,y-.022,.004],[x,y,-.002],[x-.012,y+.006,-.019],[x-.015,y-.006,-.028]],.009)
+  for(const k of [-1,1]){
+    const x=-44+15*k
+    tube(m,[x,32,-12],[x,43,-12],8,7,rubber,16)
+    tube(m,[x,43,-12],[x,45,-12],7,6,edge,16)
+    m.box(x,45,-9,1.5,.4,5.4,yellow)
+    tube(m,[x,30,-34],[x,34,-34],4,4,rubber)
+    tube(m,[x,34,-34],[x,35,-34],2.6,2.6,metal)
   }
-  finger(hand,[[.086,-.023,.009],[.078,.006,.009],[.062,.026,.006],[.044,.034,.006],[.031,.030,.004]],.0105)
-  finger(hand,[[.09,-.048,.017],[.064,-.042,.024],[.048,-.029,.026],[.034,-.018,.020]],.013)
-  oval(hand,.037,-.020,.030,.008,.007,.003,nail,9,5)
-  return [m,wheel,trigger,hand,meter]
+  tube(m,[-45,25,-58],[-45,41,-64],8,6,plasticGray)
+  tube(m,[-45,40,-64],[-45,83,-82],4.5,3.3,rubber)
+  oval(m,-45,83,-82,3.3,3,3.3,rubber)
+  tube(m,[-20,0,0],[-10,0,0],27,24,edge,36)
+  tube(m,[-11,0,0],[-8,0,0],23,23,rubber,36)
+  // Trigger guard and moving trigger, in front of the grip.
+  tube(m,[-47,-9,-32],[-47,-43,-28],3,3,rubber)
+  tube(m,[-47,-43,-28],[-47,-50,14],3,3,rubber)
+  loft(m,[[-47,-9,-2,6,2,0,0,1],[-47,-26,-6,6,2,0,.7,1],
+    [-47,-33,-7,6,2,0,1,1],[-47,-40,-4,6,2,0,1,1]],unitX,yellow,10)
 }
-
-export function pilotSleeve(Mesh){
-  const m=new Mesh()
-  forearm(m,[.25,-.136,.065],[.099,-.052,.003],0x232d42,yellow)
-  return m
+export function transmitter(Mesh){
+  const model=new Mesh(),screen=new Mesh(),meter=new Mesh()
+  transmitterBody(model,screen,meter)
+  radioWheel(model)
+  leftHand(model)
+  rightHand(model)
+  model.buf.push(...screen.buf)
+  for(const obj of [model,meter]){
+    for(let i=0;i<obj.buf.length;i+=9){
+      obj.buf[i]*=.001;obj.buf[i+1]*=.001;obj.buf[i+2]*=.001
+    }
+  }
+  return [model,meter]
 }
 
 // Local coordinates: a driver faces -Z and holds a radio in front of their chest.

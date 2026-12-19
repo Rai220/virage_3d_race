@@ -202,6 +202,7 @@ td:first-child,th:first-child{text-align:left}
 #map canvas{display:block;width:100%}
 #count,#message{left:50%;transform:translateX(-50%);text-align:center}
 #count{top:29%;font:italic clamp(60px,9vw,144px)/1 Russo,sans-serif;text-shadow:0 4px 20px #101015aa,0 3px 0 #16171e;color:var(--accent)}
+.pilot #count{top:17%;font-size:clamp(35px,min(9vw,11vh),112px)}
 #message{top:19%;padding:12px 18px;font-weight:600}
 #message:empty{display:none}
 .touchPad{display:flex;justify-content:space-between;align-items:center;pointer-events:auto;position:absolute;bottom:4%;background:#090b0f91;border-radius:32px;font-size:11px;font-weight:700;padding:12px;color:#d3dbe4}
