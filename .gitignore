@@ -1,0 +1,6 @@
+.DS_Store
+node_modules/
+test-output/
+__pycache__/
+*.log
+offline/

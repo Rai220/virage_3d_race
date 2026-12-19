@@ -1,0 +1,45 @@
+.pad-ui {
+  font: 500 14px/1.45 Golos, 'Golos Text', sans-serif;
+  color: #f7f8fb;
+  --pad-track: #363c46;
+  --pad-accent: var(--accent, #ffcc22);
+  --pad-dim: #b5bdca;
+}
+.pad-ui label { display: block; color: inherit; font-size: 14px }
+.pad-ui select, .pad-ui button {
+  display: block;
+  min-height: 42px;
+  color: inherit;
+  border: 1px solid #414753;
+  border-radius: 9px;
+  padding: 8px 12px;
+  background-color: #262a32;
+  cursor: pointer;
+  text-align: center;
+  font: 600 14px/1.25 Golos, 'Golos Text', sans-serif;
+}
+.pad-ui select { width: 100%; max-width: 100%; padding-right: 30px; margin-top: 6px; text-align: left; text-overflow: ellipsis }
+.pad-ui button:enabled:hover { border-color: var(--pad-accent) }
+.pad-ui .pad-go { background: var(--pad-accent); border-color: transparent; color: #15181d }
+.pad-ui .pad-go:enabled:hover { background-color: #ffdb59 }
+.pad-ui :disabled { cursor: default; opacity: .55 }
+.pad-ui output { text-align: right; font-variant-numeric: tabular-nums }
+.pad-note { color: var(--pad-dim); font-size: 14px; margin: 12px 0 }
+.pad-ui .pad-dead, .pad-meters > div {
+  display: grid; align-items: center; gap: 12px; grid-template-columns: 65px 1fr 50px; min-height: 28px;
+}
+.pad-rail { position: relative; background: var(--pad-track); height: 8px; border-radius: 6px }
+.pad-rail i { position: absolute; height: 100%; background: var(--pad-accent); border-radius: 6px }
+.pad-signed::after { content: ''; position: absolute; top: -3px; bottom: -3px; left: 50%; border-left: 1px solid #f3f6fc }
+.pad-ui .pad-dead { grid-template-columns: auto 1fr 50px; margin: 12px 0 }
+.pad-ui input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: var(--pad-accent) }
+.pad-bindings { display: grid; gap: 4px 22px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)) }
+.pad-bindings span { display: flex; justify-content: space-between; font-size: 13px; color: var(--pad-dim) }
+.pad-bindings b { font-weight: 600; color: #f7f8fb }
+.pad-bindings .pad-active, .pad-active b { color: var(--pad-accent) }
+.pad-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px }
+.pad-actions button { flex: 1 0 auto }
+.pad-step { padding: 18px; border-radius: 10px; background: #101218; display: grid; gap: 8px }
+.pad-step span { font-size: 12px; color: var(--pad-accent); text-transform: uppercase; letter-spacing: .07em }
+.pad-step strong { font-size: 18px }
+.pad-step output { text-align: left; color: var(--pad-dim) }

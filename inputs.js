@@ -1,0 +1,296 @@
+// A binding is [source, rest, end]. Recording both ends independently also
+// handles off-centre transmitters, inverted pedals and a shared gas/brake axis.
+const STORE = 'virage.controls.v1'
+const steps = [
+  'Отпустите руль, педали и кнопки.',
+  'Поверните руль до конца влево.',
+  'Поверните руль до конца вправо.',
+  'Дайте полный газ.',
+  'Включите задний ход до упора. На пульте толкните курок от себя.',
+  'Нажмите отдельный тормоз или пропустите шаг.',
+  'Нажмите кнопку смены камеры.',
+  'Нажмите кнопку возврата на трассу.',
+  'Нажмите кнопку паузы.'
+]
+const labels = ['Влево', 'Вправо', 'Газ', 'Назад', 'Тормоз', 'Камера', 'Возврат', 'Пауза']
+const standard = [['a0',0,-1], ['a0',0,1], ['b7',0,1], ['b6',0,1], ['b0',0,1],
+  ['b3',0,1], ['b2',0,1], ['b9',0,1]]
+const blank = () => ({steer:0, throttle:0, brake:0})
+const identity = p => JSON.stringify([p.id, p.mapping, p.axes.length, p.buttons.length])
+const nameOf = k => (k[0] === 'a' ? 'Ось ' : 'Кнопка ') + (+k.slice(1) + 1)
+const describe = b => !b ? '—' : nameOf(b[0]) + (b[0][0] === 'b' ? '' : b[2] > b[1] ? ' +' : ' −')
+const raw = (p,k) => k[0] === 'a' ? p.axes[k.slice(1)] : p.buttons[k.slice(1)]?.value
+
+function snapshot(p) {
+  const values = {}
+  p.axes.forEach((v,i) => {values['a'+i] = v})
+  p.buttons.forEach((b,i) => {values['b'+i] = b.value})
+  return values
+}
+
+function valid(p, b) {
+  return Array.isArray(b) && typeof b[0] === 'string' && /^[ab]\d+$/.test(b[0]) && Number.isFinite(raw(p,b[0])) &&
+    Number.isFinite(b[1]) && Number.isFinite(b[2]) && Math.abs(b[2] - b[1]) >= .2
+}
+
+function amount(p, b, dead) {
+  if (!b) return 0
+  const fraction = (raw(p,b[0]) - b[1]) / (b[2] - b[1])
+  return Math.max(0, Math.min(1, (fraction - dead) / (1 - dead))) || 0
+}
+
+function sample(p, bindings, dead) {
+  const n = i => amount(p, bindings[i], dead)
+  return {steer:n(1)-n(0), throttle:n(2)-n(3), brake:n(4)}
+}
+
+export class Controls {
+  constructor({onCamera, onReset, onPause} = {}) {
+    this.actions = [onCamera, onReset, onPause]
+    this.profiles = {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE))
+      if (saved?.profiles && typeof saved.profiles === 'object') {
+        this.profiles = saved.profiles
+        this.preferred = saved.preferred
+      }
+    } catch {}
+    this.clear()
+  }
+
+  _save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({preferred:this.preferred, profiles:this.profiles}))
+      return true
+    } catch { return false }
+  }
+
+  _choose(p) {
+    this.clear()
+    this.wizard = null
+    this.index = p?.index
+    this.key = p && identity(p)
+    const profile = p && this.profiles[this.key]
+    this.dead = profile?.dead >= 0 && profile.dead <= .3 ? Number(profile.dead) : .07
+    const b = profile?.bindings
+    this.bindings = Array.isArray(b) && b.length === 8 &&
+      b.every((v,i) => (!v && i >= 4) || valid(p,v))
+      ? b : p?.mapping === 'standard' ? standard : null
+  }
+
+  _pads() {
+    try {
+      this.blocked = !navigator.getGamepads
+      return navigator.getGamepads?.() || []
+    } catch {
+      this.blocked = true
+      return []
+    }
+  }
+
+  _current(pads) {
+    const p = pads[this.index]
+    if (p && p.connected !== false && identity(p) === this.key) return p
+    if (this.key) this._choose(null)
+    if (this.preferred === 'off') return null
+    for (const pad of pads) {
+      if (pad && pad.connected !== false && (!this.preferred || identity(pad) === this.preferred)) {
+        this._choose(pad)
+        return pad
+      }
+    }
+    return null
+  }
+
+  device() { return this._current(this._pads())?.id || '' }
+
+  clear() {
+    // A held trigger or pause button must not re-activate across a restart.
+    this.armed = false
+    this.previous = 0
+  }
+
+  read() {
+    const p = this._current(this._pads())
+    if (this.ui || !p || !this.bindings) return blank()
+    const value = sample(p, this.bindings, this.dead)
+    let pressed = 0
+    for (let i = 0; i < 3; i++)
+      if (amount(p, this.bindings[i+5], this.dead) >= .5) pressed |= 1 << i
+    const rising = pressed & ~this.previous
+    this.previous = pressed
+    if (!this.armed) {
+      this.armed = !value.throttle && !value.brake
+      return blank()
+    }
+    for (let i = 0; i < 3; i++) if (rising & (1 << i)) this.actions[i]?.()
+    return this.armed ? value : blank()
+  }
+
+  panel(div) {
+    this.unmount()
+    div.innerHTML = `<section class="pad-ui">
+      <label>Геймпад или пульт<select aria-label="Геймпад или пульт"></select></label>
+      <p class="pad-note" role="status"></p>
+      <div class="pad-work"></div>
+    </section>`
+    this.ui = div.querySelector('.pad-ui')
+    const select = this.ui.querySelector('select')
+    select.onchange = () => {
+      const pad = this._pads()[select.value]
+      this.preferred = pad ? identity(pad) : 'off'
+      this._choose(pad)
+      this._save()
+      this.list = null
+    }
+    const tick = () => {
+      const pads = this._pads(), p = this._current(pads)
+      const list = Array.from(pads).filter(d => d && d.connected !== false)
+      const key = JSON.stringify([this.blocked, p?.index, list.map(d => [d.index,identity(d)])])
+      if (key !== this.list) {
+        this.list = key
+        select.options.length = 0
+        select.add(new Option(list.length ? 'Выключен' : 'Нет подключённых устройств', 'off'))
+        for (const d of list) select.add(new Option((d.index+1)+' · '+d.id, d.index))
+        select.value = p?.index ?? 'off'
+        select.disabled = !list.length
+        this._show(p)
+      }
+      if (p) this._refresh(p)
+      this.frame = requestAnimationFrame(tick)
+    }
+    tick()
+  }
+
+  unmount() {
+    if (this.ui) {
+      cancelAnimationFrame(this.frame)
+      this.ui.remove()
+      this.ui = this.wizard = this.list = null
+    }
+    this.clear()
+  }
+
+  _show(p, message) {
+    const work = this.ui.querySelector('.pad-work')
+    const note = this.ui.querySelector('.pad-note')
+    work.innerHTML = ''
+    if (!p) {
+      note.textContent = this.blocked
+        ? 'Игра не видит пульт. Откройте сайт по HTTPS или на localhost и разрешите доступ к геймпадам.'
+        : 'Подключите USB-пульт или геймпад, нажмите любую кнопку на нём и выберите устройство в списке.'
+      return
+    }
+    const w = this.wizard
+    const setup = this.bindings && this.bindings !== standard
+    note.textContent = message || (w ? 'После каждого движения верните управление в центр.'
+      : setup ? 'Для этого устройства сохранена калибровка. Проверьте отклик.'
+      : this.bindings ? 'Левый стик — руль, RT — газ, LT — задний ход. Проверьте отклик или настройте кнопки.'
+      : 'Настройте руль и газ перед заездом. Подойдут оси, курки и кнопки.')
+    const button = (text,role='') => `<button type="button" class="pad-${role}">${text}</button>`
+    if (w) {
+      const index = w.rest ? w.bindings.length + 1 : 0
+      work.innerHTML = `<div class="pad-step">
+        <span>Шаг ${index+1} из ${steps.length}</span><strong>${steps[index]}</strong>
+        <output aria-live="polite"></output>
+      </div>
+      <div class="pad-actions">
+        ${button('Отмена','cancel')}
+        ${index ? button('Назад','back') : ''}
+        ${index >= 5 ? button('Пропустить','skip') : ''}
+        ${button(index === 8 ? 'Сохранить' : index ? 'Запомнить' : 'Запомнить центр','go')}
+      </div>`
+      work.querySelector('.pad-cancel').onclick = () => {this.wizard = null; this._show(p)}
+      const next = action => {
+        const now = this._current(this._pads())
+        if (!now || this.wizard !== w) return
+        if (action === 'back') {
+          if (w.bindings.length) w.bindings.pop()
+          else w.rest = null
+        } else if (!index) w.rest = snapshot(now)
+        else w.bindings.push(action === 'skip' ? null : w.peak)
+        w.peak = null
+        if (w.bindings.length === labels.length) {
+          this.profiles[this.key] = {bindings:w.bindings, dead:this.dead}
+          this.preferred = this.key
+          this._choose(now)
+          this._show(now, this._save() ? 'Готово! Проверьте руль, газ и кнопки.' : 'Настройки действуют до закрытия страницы.')
+        } else {
+          this._show(now)
+          this._refresh(now)
+        }
+      }
+      if (index) work.querySelector('.pad-back').onclick = () => next('back')
+      if (index >= 5) work.querySelector('.pad-skip').onclick = () => next('skip')
+      work.querySelector('.pad-go').onclick = () => next('go')
+      return
+    }
+    work.innerHTML = `<div class="pad-meters">${['Руль','Газ','Тормоз'].map((label,i) =>
+      `<div><span>${label}</span><div class="pad-rail${i < 2 ? ' pad-signed' : ''}"><i></i></div><output>0%</output></div>`).join('')}</div>
+      <label class="pad-dead">Мёртвая зона<input type="range" min="0" max="30" step="1" value="${Math.round(this.dead*100)}"><output>${Math.round(this.dead*100)}%</output></label>
+      <div class="pad-bindings">${this.bindings ? labels.map((s,i) =>
+        `<span>${s} <b>${describe(this.bindings[i])}</b></span>`).join('') : ''}</div>
+      <div class="pad-actions">${setup ? button('Сбросить','clear') : ''}${button('Калибровка','go')}</div>`
+    work.querySelector('input').oninput = e => {
+      this.dead = e.target.value / 100
+      work.querySelector('.pad-dead output').textContent = e.target.value + '%'
+      this.profiles[this.key] = {...this.profiles[this.key], dead:this.dead}
+      if (!this._save()) note.textContent = 'Настройки действуют до закрытия страницы.'
+    }
+    if (setup) work.querySelector('.pad-clear').onclick = () => {
+      delete this.profiles[this.key]
+      this._save()
+      this._choose(p)
+      this._show(p)
+    }
+    work.querySelector('.pad-go').onclick = () => {
+      this.wizard = {rest:null, bindings:[]}
+      this._show(p)
+      this._refresh(p)
+    }
+  }
+
+  _refresh(p) {
+    const w = this.wizard, ui = this.ui
+    if (w) {
+      const out = ui.querySelector('output')
+      const go = ui.querySelector('.pad-go')
+      if (!w.rest) {
+        if (!out.textContent) out.textContent = 'Это положение станет нейтральным.'
+        return
+      }
+      // Latch the largest excursion so the child can let go to click Next.
+      const index = w.bindings.length
+      let best = .2, source
+      for (const k in w.rest) {
+        const change = Math.abs(raw(p,k) - w.rest[k])
+        if (change > best) { best = change; source = k }
+      }
+      let warning = ''
+      if (source) {
+        const b = [source, w.rest[source], raw(p,source)]
+        const taken = w.bindings.findIndex((v,i) => v && v[0] === source &&
+          !(index < 4 && index % 2 && i === index-1 && (v[2]-v[1])*(b[2]-b[1]) < 0))
+        if (taken >= 0) warning = 'Уже занято · ' + labels[taken]
+        else if (!w.peak || best > Math.abs(w.peak[2]-w.peak[1])) w.peak = b
+      }
+      const b = w.peak
+      const text = b ? describe(b) + ' · ' + b[1].toFixed(2) + ' → ' + b[2].toFixed(2)
+        : warning || 'Жду движения…'
+      if (out.textContent !== text) out.textContent = text
+      go.disabled = !b
+      return
+    }
+    const v = this.bindings ? sample(p,this.bindings,this.dead) : blank()
+    ui.querySelectorAll('.pad-meters > div').forEach((row, i) => {
+      const value = Math.round([v.steer,v.throttle,v.brake][i] * 100)
+      const bar = row.querySelector('i'), out = row.querySelector('output')
+      if (out.textContent === value+'%') return
+      bar.style.left = (i < 2 ? 50 + Math.min(value,0)/2 : 0) + '%'
+      bar.style.width = (i < 2 ? Math.abs(value)/2 : value) + '%'
+      out.textContent = value+'%'
+    })
+    ui.querySelectorAll('.pad-bindings span').forEach((el,i) =>
+      el.classList.toggle('pad-active', amount(p,this.bindings[i],this.dead) > .1))
+  }
+}

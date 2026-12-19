@@ -1,0 +1,668 @@
+import {LapCoach} from './laps.js'
+import {tracks,getTrack} from './tracks.js'
+import {icons,icon} from './icons.js'
+import {Controls} from './inputs.js'
+import {createLobby} from './lobby.js'
+import {unlock,beep,updateSound} from './sound.js'
+import {createRace,stepRace,specs} from './sim.js'
+import {createRenderer} from './render.js'
+
+const $=s=>document.getElementById(s), all=s=>[...document.querySelectorAll(s)]
+function fmt(s){
+  if(!(s>0))return '—'
+  const ms=Math.round(s*1000),min=Math.floor(ms/60000)
+  return (min?min+':':'')+((ms%60000)/1000).toFixed(3).padStart(6,'0')
+}
+const value=(x,min,max,fallback=min)=>Number.isFinite(x)?Math.max(min,Math.min(max,x)):fallback
+const clean=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const num=n=>n.toFixed(1).replace('.',',')
+const models={ldrc:'LDRC',wltoys:'WLtoys'},drives={fwd:'Передний',rwd:'Задний',awd:'Полный'}
+const colors=['#ffbc08','#378afe','#fd5143','#27dcc9','#bd81ff','#ff85c4']
+const cameras=['За машиной','Из салона','С трибуны','Сверху']
+const storage='virage28.v1'
+function load(key,init){
+  try{return JSON.parse(localStorage.getItem(storage+key))??init}catch{return init}
+}
+function save(key,data){
+  try{localStorage.setItem(storage+key,JSON.stringify(data))}catch{toast('Браузер не сохранил настройки')}
+}
+const stock=model=>({model,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1})
+const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:0,
+  sound:true,fps:false,quality:'auto',line:true,assist:true,ghost:true,controller:'auto',steer:1,
+  ldrc:stock('ldrc'),wltoys:stock('wltoys'),...load('settings',{})}
+const records=load('records',[])
+const cfg=()=>opt[opt.model]
+const currentTrack=()=>getTrack(opt.track,opt.track==='virage'?opt.scale:1)
+const saveSettings=()=>save('settings',opt)
+const sfx=t=>{if(opt.sound)beep(t)}
+let toastTimer
+function toast(msg){
+  clearTimeout(toastTimer)
+  $('toast').textContent=msg;$('toast').hidden=false
+  toastTimer=setTimeout(()=>$('toast').hidden=true,2350)
+}
+const modal=$('modal'), content=$('content')
+let screen='',race=null,paused=false,ended=false,renderer,limited=false
+let player=0,network=false,guest=false,ids=[]
+const pad=new Controls({onCamera:camera,onReset:reset,onPause:pause})
+function dialog(name,title,html){
+  pad.unmount()
+  screen=name
+  $('heading').textContent=title
+  content.innerHTML=html
+  $('back').hidden=name==='results'
+  if(!modal.open)modal.showModal()
+  modal.scrollTop=0
+}
+function dismiss(){
+  pad.unmount()
+  screen=''
+  modal.close()
+}
+function back(){
+  if(screen==='results')return toMenu()
+  if(screen==='lobby')lobby.close()
+  if(screen==='pause')return resume()
+  if(paused&&race)return pauseMenu()
+  dismiss();sync()
+}
+$('back').onclick=back
+modal.oncancel=e=>{e.preventDefault();back()}
+modal.onclick=e=>{
+  if(e.target!==modal||screen==='results')return
+  const b=modal.getBoundingClientRect()
+  if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)back()
+}
+function list(items,key){
+  return Object.entries(items).map(([id,t])=>'<option value="'+id+'" '+(id==key?'selected':'')+'>'+t+'</option>').join('')
+}
+const row=(name,control)=>'<label class="row"><span>'+name+'</span>'+control+'</label>'
+const check=(id,name,v)=>row(name,'<input id="'+id+'" type="checkbox" '+(v?'checked':'')+'>')
+const select=(id,name,opts,v)=>row(name,'<select id="'+id+'">'+list(opts,v)+'</select>')
+function slider(id,title,min,max,v,step=5){
+  return '<label><span class="range">'+title+'<output id="'+id+'Out">'+Math.round(100*v)+'%</output></span><input type="range" id="'+id+'" value="'+Math.round(v*100)+'" min="'+min+'" max="'+max+'" step="'+step+'"></label>'
+}
+function bind(ids,target=opt,changed=()=>{}){
+  for(const id of ids.split(' ')){
+    const el=$(id)
+    el.oninput=()=>{
+      const v=el.type==='checkbox'?el.checked:el.type==='range'?+el.value/100:typeof target[id]==='number'?+el.value:el.value
+      if(el.type==='range')$(id+'Out').value=el.value+'%'
+      target[id]=v;changed();saveSettings()
+    }
+  }
+}
+function diagram(track){
+  const {minX,maxX,minZ,maxZ}=track.bounds
+  const w=maxX-minX,d=maxZ-minZ,k=Math.min(136/w,88/d)
+  const at=p=>[(80+(p.x-(minX+maxX)/2)*k-(p.z-(minZ+maxZ)/2)*k*.14).toFixed(1),(52+(p.z-(minZ+maxZ)/2)*k*.94).toFixed(1)]
+  const path='M'+track.points.filter((_,i)=>i%2===0).map(p=>at(p).join(' ')).join('L')+'Z'
+  const [x,y]=at(track.points[0])
+  return `<svg viewBox="0 0 160 104" aria-hidden="true"><path d="${path}" fill="none" stroke="#090b0e" stroke-width="10"/><path d="${path}" fill="none" stroke="#ffcb25" stroke-width="5"/><g transform="translate(${x-6} ${y-6})"><rect fill="white" width="12" height="12" stroke="#111"/><path fill="#111" d="M0 0h4v4H0zM8 0h4v4H8zM4 4h4v4H4zM0 8h4v4H0zM8 8h4v4H8z"/></g></svg>`
+}
+function sync(){
+  const c=cfg(),t=currentTrack()
+  $('hero').src='assets/'+opt.model+'.webp'
+  $('hero').alt=models[opt.model]+' № 28'
+  $('model').textContent=models[opt.model]
+  $('driveName').textContent=drives[c.drive]+' привод'
+  const f=c.frontDiff&&c.drive!=='rwd',r=c.rearDiff&&c.drive!=='fwd'
+  $('diffName').textContent=f&&r?'Два дифференциала':f?'Передний дифференциал':r?'Задний дифференциал':'Без дифференциалов'
+  $('trackName').textContent=t.name
+  $('trackInfo').textContent=num(t.length)+' м · '+t.turns+' '+(t.turns===4?'поворота':'поворотов')
+  $('trackArt').innerHTML=diagram(t)
+  for(const field of ['laps','bots'])$(field).textContent=opt[field]
+  $('level').value=opt.level
+  $('soloLine').checked=opt.line
+  $('soloCamera').innerHTML=list(cameras,opt.cam)
+  $('start').querySelector('strong').textContent=opt.mode==='net'?'В комнату':'На старт'
+  for(const b of all('[data-if]'))b.hidden=b.dataset.if!==opt.mode
+  for(const b of all('[data-mode],[data-car]')){
+    const yes=b.dataset.mode?opt.mode===b.dataset.mode:opt.model===b.dataset.car
+    b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',yes)
+  }
+  for(const b of all('[data-step]')){
+    const k=b.dataset.step, v=opt[k]+Number(b.dataset.inc)
+    b.disabled=v<1||v>(k==='bots'?5:30)
+  }
+  all('[data-action="sound"]').forEach(b=>{
+    b.innerHTML=icon(opt.sound?'volume':'mute');b.title=opt.sound?'Выключить звук':'Включить звук'
+  })
+  saveSettings()
+}
+function switchCar(model){
+  opt.model=model|| (opt.model==='ldrc'?'wltoys':'ldrc')
+  sync()
+}
+for(const b of all('[data-car]'))b.onclick=()=>switchCar(b.dataset.car)
+$('prev').onclick=$('next').onclick=()=>switchCar()
+for(const b of all('[data-mode]'))b.onclick=()=>{opt.mode=b.dataset.mode;sync()}
+for(const b of all('[data-step]'))b.onclick=()=>{opt[b.dataset.step]+=Number(b.dataset.inc);sync()}
+$('soloLine').onchange=e=>{opt.line=e.target.checked;sync()}
+$('soloCamera').onchange=e=>{opt.cam=+e.target.value;sync()}
+$('level').onchange=e=>{opt.level=+e.target.value;sync()}
+$('home').onclick=()=>{$('start').focus()}
+$('track').onclick=()=>{
+  dialog('tracks','Выбор трассы',tracks.map(t=>{
+    if(t.id==='virage')t=getTrack(t.id,opt.scale)
+    return `<button class="trackCard ${t.id===opt.track?'selected':''}" data-track="${t.id}"><span class="mapArt">${diagram(t)}</span><span class="trackData"><strong>${t.name} · ${num(t.length)} м</strong><small>${t.note}</small></span>${icon(t.id===opt.track?'check':'right')}</button>`
+  }).join(''))
+  for(const btn of all('[data-track]'))btn.onclick=()=>{opt.track=btn.dataset.track;back()}
+}
+$('tune').onclick=function tuning(){
+  const c=cfg(), wl=opt.model==='wltoys'
+  dialog('tune',models[opt.model]+' · '+(wl?'K989':'LD2801'),`
+    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · До ${Math.round(specs[opt.model].maxSpeed*3.6)} км/ч с завода</p>
+    <div class="label">Привод</div>
+    <div class="seg">${Object.entries(drives).map(([d,t])=>'<button data-drive="'+d+'" class="'+(d===c.drive?'selected':'')+'">'+t+'</button>').join('')}</div>
+    <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Отключите его, чтобы заблокировать ось.</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
+    <hr>${slider('power','Лимит газа',20,100,c.power)}
+    <p>Для первых кругов попробуйте ${wl?'25':'55'}%. Помощь с торможением включается в настройках.</p>
+    <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
+    <div class="presets"><button id="stock">Заводские</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
+  for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;saveSettings();tuning()}
+  if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
+  bind('power motor grip'+(wl?' frontDiff rearDiff':''),c)
+  $('sport').onclick=()=>{
+    opt[opt.model]={...stock(opt.model),motor:wl?1:1.1,grip:1.35}
+    saveSettings();tuning()
+    content.querySelector('details').open=true
+    $('sport').scrollIntoView({block:'nearest'})
+  }
+  $('stock').onclick=()=>{opt[opt.model]=stock(opt.model);saveSettings();tuning()}
+  $('done').onclick=back
+}
+function settings(){
+  dialog('settings','Настройки',`
+    <div class="rows">
+    ${select('cam','Камера',cameras,opt.cam)}
+    ${select('quality','Графика',{auto:'Авто',low:'Быстро',high:'Чётко'},opt.quality)}
+    ${check('fps','Показывать FPS',opt.fps)}
+    ${check('sound','Звук',opt.sound)}
+    ${check('line','Стрелки траектории',opt.line)}
+    ${check('ghost','Тень лучшего круга в одиночном заезде',opt.ghost)}
+    ${check('assist','Торможение перед поворотом',opt.assist)}
+    </div>
+    <p>Помощник снижает газ перед поворотами. Руль остаётся у вас. Для тренировки как на реальном пульте выключите помощь.</p>
+    ${race?'':`<hr>${slider('scale','Размер трассы «Вираж»',95,150,opt.scale)}<p id="dimensions"></p>`}
+    <button id="done" class="primary">Готово</button>`)
+  function dims(){
+    const t=getTrack('virage',opt.scale),b=t.bounds
+    if($('dimensions'))$('dimensions').textContent='Приближённый план. '+(b.maxX-b.minX).toFixed(2).replace('.',',')+' × '+(b.maxZ-b.minZ).toFixed(2).replace('.',',')+' м. Ширина дорожки '+Math.round(t.width*100)+' см.'
+  }
+  dims()
+  bind('cam quality fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
+    if(opt.sound)unlock();else updateSound(null,null,false)
+    dims();adaptive=1
+    if(race)resize()
+  })
+  $('done').onclick=back
+}
+function controlMenu(){
+  dialog('controls','Управление',`<div class="settings">${select('controller','Способ',{auto:'Авто',mouse:'Мышь',touch:'Экранные стики',keys:'Клавиши'},opt.controller)}
+    <p>В режиме «Авто» работают клавиши, геймпад и сенсорный экран.</p>
+    <p><kbd>W</kbd> <kbd>S</kbd> Газ и задний ход · <kbd>A</kbd> <kbd>D</kbd> Руль<br>Можно использовать стрелки. Нажимайте коротко для лёгкого поворота. Пробел — тормоз, Shift — половина газа.</p>
+    <p><kbd>C</kbd> Камера · <kbd>R</kbd> Вернуться на трассу · <kbd>Esc</kbd> Пауза</p>
+    <p>Мышью зажмите левую кнопку в любом месте трассы. Смещайте от точки нажатия в стороны для руля, вверх для газа и вниз для заднего хода. На экране используйте два стика.</p>
+    ${slider('steer','Максимальный поворот руля',40,100,opt.steer)}
+    </div><hr><div id="gamepadPanel"></div><button class="primary" id="done">Готово</button>`)
+  bind('controller steer')
+  pad.panel($('gamepadPanel'))
+  $('done').onclick=back
+}
+function showRecords(){
+  const rows=records.slice().sort((a,b)=>a.time-b.time).map(r=>`<tr><td>${clean(r.track)}<br><small>${clean(r.model)} · ${clean(r.drive)}${r.help?' · помощь':''}</small></td><td>${fmt(r.time)}</td></tr>`).join('')
+  dialog('records','Личные рекорды',rows?`<p>Лучшие круги на этом устройстве. Время с помощью и без неё считается раздельно.</p><table><tr><th>Трасса и машина</th><th>Круг</th></tr>${rows}</table>`:'<p>Проедьте первый полный круг. Здесь появится лучшее время для каждой трассы и машины.</p>')
+}
+function record(c){
+  const t=race.track,key=[t.id,t.scale,c.config.model,c.config.drive,usedHelp].join('|')
+  const time=c.laps[c.laps.length-1]
+  const old=records.find(x=>x.key===key)
+  if(old&&old.time<=time)return
+  const entry={key,time,track:t.name+(t.scale!==1?' '+Math.round(100*t.scale)+'%':''),model:models[c.config.model],drive:c.config.drive.toUpperCase(),help:usedHelp}
+  if(old)Object.assign(old,entry);else records.push(entry)
+  save('records',records)
+}
+async function fullscreen(){
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  }catch{toast('Полный экран недоступен в этом браузере')}
+}
+for(const b of all('[data-action]'))b.onclick=({controls:controlMenu,settings,records:showRecords,fullscreen,pause,camera,reset,
+  sound:()=>{opt.sound=!opt.sound;if(opt.sound){unlock();sfx('count')}else updateSound(null,null,false);sync()}
+})[b.dataset.action]
+function devices(){
+  if(race)return
+  const p=pad.device()
+  $('padState').textContent=p?'Геймпад подключён':'Геймпад не подключён'
+  $('padState').parentNode.classList.toggle('connected',!!p)
+}
+icons();sync();devices()
+setInterval(devices,1300)
+
+// Inputs share the same normalized servo and ESC commands. No camera-relative steering.
+const down=new Set(),analog={steer:0,throttle:0}
+let keyWheel=0,keyGas=0,requestReset=false,usedHelp=false
+const move=(v,to,d)=>v+value(to-v,-d,d)
+const driving=()=>race&&!ended&&!paused&&!modal.open
+function clear(){
+  down.clear();keyWheel=keyGas=analog.steer=analog.throttle=0;requestReset=false
+  pointer=null
+  $('clickPad').hidden=true
+  pad.clear();moveSticks()
+}
+function reset(){if(driving())requestReset=true}
+function camera(){
+  if(!driving())return
+  opt.cam=limited?(opt.cam===0?3:0):(opt.cam+1)%4
+  saveSettings();toast(cameras[opt.cam])
+}
+function readInput(dt){
+  const inp={throttle:0,steer:0,brake:0,reset:requestReset}
+  if(!driving())return inp
+  const a=opt.controller==='auto'?pad.read():inp
+  inp.reset=requestReset
+  const key=(x,y)=>Number(down.has(x)||down.has(y))
+  const target=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft')
+  const gas=key('KeyW','ArrowUp')-key('KeyS','ArrowDown')
+  keyWheel=move(keyWheel,target,dt*(target&&keyWheel*target>=0?5.3:10))
+  keyGas=move(keyGas,gas,dt*(gas>0?4.5:9))
+  const raw=analog.steer||a.steer||keyWheel
+  inp.steer=opt.steer*raw
+  inp.throttle=(analog.throttle||a.throttle||keyGas)*(down.has('ShiftLeft')||down.has('ShiftRight')?.5:1)
+  inp.brake=down.has('Space')?1:a.brake
+  const car=race.cars[player]
+  // Optional RC training aid. Limit speed from the actual bend radius ahead, without steering.
+  if(opt.assist&&inp.throttle>0&&!car.offTrack){
+    const b=specs[car.config.model], vmax=b.maxSpeed*car.config.power*car.config.motor
+    const v=car.speed, g=b.mu*car.config.grip*9.81
+    let limit=Math.min(2.25,vmax)
+    for(let d=0;d<.34+v*.2+v*v/g;d+=.062){
+      const k=Math.abs(race.track.sample(car.s+d).k)
+      if(k>.02)limit=Math.min(limit,Math.sqrt(.52*g/k+Math.max(0,d-.09-v*.09)*.84*g))
+    }
+    inp.throttle=Math.min(inp.throttle,limit/vmax)
+    inp.brake=Math.max(inp.brake,value((v-limit-.045)*1.7,0,.9))
+  }
+  return inp
+}
+const keys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space']
+window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||modal.open)return
+  if(!race){
+    if(e.code==='Enter'&&document.activeElement===document.body&&!e.repeat)$('start').click()
+    return
+  }
+  if(keys.includes(e.code)){e.preventDefault();down.add(e.code)}
+  if(e.repeat)return
+  if(e.code==='KeyC')camera()
+  if(e.code==='KeyR')reset()
+  if(e.code==='Escape'||e.code==='KeyP'){e.preventDefault();pause()}
+})
+window.addEventListener('keyup',e=>down.delete(e.code))
+window.addEventListener('blur',()=>{if(!race)return;clear();if(!network&&driving())pause()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&race){clear();if(!network&&driving())pause()}})
+function moveSticks(){
+  $('turnPad').querySelector('span').style.left=(50+38*analog.steer)+'%'
+  $('gasPad').querySelector('span').style.top=(50-38*analog.throttle)+'%'
+  $('clickPad').firstElementChild.style.transform='translate('+analog.steer*64+'px,'+(-analog.throttle*64)+'px)'
+}
+for(const [id,axis] of [['turnPad','steer'],['gasPad','throttle']]){
+  const node=$(id)
+  let contact
+  function point(e){
+    if(contact!==e.pointerId||!driving())return
+    const b=node.getBoundingClientRect()
+    analog[axis]=value((axis==='steer'?(e.clientX-b.left)/b.width-.5:.5-(e.clientY-b.top)/b.height)/.38,-1,1)
+    moveSticks()
+  }
+  node.onpointerdown=e=>{if(contact!=null)return;contact=e.pointerId;node.setPointerCapture(contact);point(e)}
+  node.onpointermove=point
+  node.onlostpointercapture=e=>{if(contact===e.pointerId){contact=null;analog[axis]=0;moveSticks()}}
+}
+let pointer
+$('view').onpointerdown=e=>{
+  if(!driving()||opt.controller!=='mouse'||e.button!==0||pointer)return
+  pointer={id:e.pointerId,x:e.clientX,y:e.clientY}
+  $('view').setPointerCapture(e.pointerId)
+  $('clickPad').hidden=false
+  $('clickPad').style.left=e.clientX+'px';$('clickPad').style.top=e.clientY+'px'
+}
+$('view').onpointermove=e=>{
+  if(!driving()||e.pointerId!==pointer?.id)return
+  analog.steer=value((e.clientX-pointer.x)/104,-1,1)
+  analog.throttle=value((pointer.y-e.clientY)/104,-1,1)
+  moveSticks()
+}
+$('view').onlostpointercapture=()=>{
+  analog.steer=analog.throttle=0;pointer=null;$('clickPad').hidden=true;moveSticks()
+}
+let adaptive=1
+function resize(){
+  const cv=$('view'),w=innerWidth,h=innerHeight
+  if(limited&&opt.cam!==0)opt.cam=3
+  const cap=opt.quality==='high'?2160:opt.quality==='low'?860:1520*adaptive
+  const ratio=Math.min(devicePixelRatio,cap/Math.max(w,h))
+  cv.width=Math.round(w*ratio);cv.height=Math.round(h*ratio)
+  $('touch').hidden=!(opt.controller==='touch'||(opt.controller==='auto'&&matchMedia('(pointer:coarse)').matches))
+  $('fpsReadout').hidden=!opt.fps
+}
+window.addEventListener('resize',()=>{if(race)resize()})
+const map=$('map').querySelector('canvas').getContext('2d')
+let mapPic,mapXY
+function setupMap(t){
+  const b=t.bounds, w=b.maxX-b.minX,d=b.maxZ-b.minZ
+  const scale=Math.min(345/w,196/d)
+  mapXY=p=>[198+(p.x-(b.maxX+b.minX)/2)*scale,123+(p.z-(b.maxZ+b.minZ)/2)*scale]
+  mapPic=document.createElement('canvas')
+  mapPic.width=396;mapPic.height=246
+  const m=mapPic.getContext('2d')
+  m.beginPath()
+  for(const p of t.points)m.lineTo(...mapXY(p))
+  m.closePath()
+  m.lineWidth=9;m.strokeStyle='#c3c9d1';m.stroke()
+  const [x,y]=mapXY(t.points[0])
+  m.fillStyle='#fff';m.fillRect(x-3,y-12,6,24)
+}
+function drawMap(){
+  map.clearRect(0,0,396,246)
+  map.drawImage(mapPic,0,0)
+  for(let n=1;n<=race.cars.length;n++){
+    const b=race.cars[(player+n)%race.cars.length]
+    map.save();map.translate(...mapXY(b));map.rotate(b.yaw)
+    map.beginPath()
+    if(b.index===player){map.moveTo(20,0);map.lineTo(-12,13);map.lineTo(-8,0);map.lineTo(-12,-13);map.closePath()}
+    else map.arc(0,0,9,0,7)
+    map.strokeStyle='#15171d';map.lineWidth=5;map.stroke()
+    map.fillStyle=b.config.color;map.fill()
+    map.restore()
+  }
+}
+const standings=()=>race.cars.slice().sort((a,b)=>a.finished&&b.finished?a.finishTime-b.finishTime:b.progress-a.progress)
+let coach, lapsSeen=0,signal,showLapUntil=0
+function hud(inp){
+  const c=race.cars[player], elapsed=race.time-c.lapStart
+  if(c.laps.length>lapsSeen){
+    lapsSeen=c.laps.length;showLapUntil=race.time+1.75
+    record(c)
+    if(!c.finished)sfx('lap')
+    usedHelp=opt.assist
+  }
+  const digit=countdown>0?Math.ceil(countdown):race.time<.65?'СТАРТ':''
+  if(signal!==digit){
+    if(digit!=='')sfx(digit==='СТАРТ'?'start':'count')
+    signal=digit;$('count').textContent=digit
+  }
+  $('place').textContent=(standings().indexOf(c)+1)+' / '+race.cars.length
+  $('place').hidden=race.cars.length===1
+  $('lap').textContent=Math.min(race.laps,1+c.laps.length)+' / '+race.laps
+  $('time').textContent=elapsed>0?fmt(elapsed):'00.000'
+  $('best').textContent=c.laps.length?fmt(Math.min(...c.laps)):'—'
+  $('kmh').textContent=(c.u<-.08?'−':'')+(c.speed*3.6).toFixed(1)
+  $('damage').textContent=c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление'
+  $('damage').style.color=c.damage>.005?'#ff9282':''
+  const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
+  const issue=c.broken?'Поломка':c.flipped?'Переворот':c.offTrack?'Вылет':''
+  $('message').textContent=c.repair>0?'Ремонт · '+c.repair.toFixed(1)+' с':
+    issue?issue+' · '+($('touch').hidden?'Нажмите R':'Нажмите ↻'):
+    wrong?'Обратное направление':race.time<showLapUntil?'Круг '+lapsSeen+' · '+fmt(c.laps[lapsSeen-1]):''
+  $('steering').style.left=50+46*inp.steer+'%'
+  $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
+  $('pedal').style.background=inp.brake||inp.throttle<0?'#ff6355':'#5ce2a3'
+  $('cockpit').hidden=limited||opt.cam!==1||c.offTrack||c.flipped
+  $('wheel').style.transform='rotate('+c.steer*3.6+'rad)'
+  $('map').hidden=opt.cam>=2
+  if(!$('map').hidden)drawMap()
+}
+const lobby=createLobby({
+  onLaunch:launchRoom,onMessage:receive,
+  onDisconnect(reason){if(network){toMenu();toast(reason)}},
+  onLeave(id){
+    if(!network||guest)return
+    const n=ids.indexOf(id)
+    if(n>0){
+      const c=race.cars[n];c.config.ai=1
+      toast(c.config.name+' вышел. За рулём бот.')
+    }
+  }
+})
+function room(){
+  dialog('lobby','Сетевая игра','')
+  const t=currentTrack()
+  lobby.open(content,{...cfg(),name:'Вы'},t.name+' · '+num(t.length)+' м · кругов '+opt.laps)
+}
+function launchRoom(peers,cars){
+  const data={t:'start',ids:peers,configs:cars,track:opt.track,scale:currentTrack().scale,laps:opt.laps}
+  lobby.net.send(data)
+  launch(data)
+}
+function solo(){
+  const configs=[{...cfg(),name:'Вы'}]
+  if(opt.mode==='bots')for(let i=0;i<opt.bots;i++){
+    configs.push({...cfg(),name:['Молния','Турбо','Искра','Стрела','Ветер'][i],ai:opt.level})
+  }
+  launch({configs,track:opt.track,scale:currentTrack().scale,laps:opt.laps})
+}
+$('start').onclick=()=>{
+  if(opt.sound)unlock()
+  if(opt.mode==='net')room();else solo()
+}
+let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,snap,paintTime
+let dirty=false
+async function launch(data){
+  if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length)return
+  if(opt.sound)unlock()
+  if(data.ids){
+    if(!Array.isArray(data.ids)||data.ids.length!==data.configs.length||!data.ids.includes(lobby.net.id))return
+    lobby.lock()
+  }
+  dismiss()
+  network=!!data.ids;ids=data.ids||[];player=network?ids.indexOf(lobby.net.id):0;guest=player>0
+  const t=getTrack(data.track,value(data.scale,.95,1.50,1))
+  const cars=data.configs.map((c,i)=>{
+    const color=(data.configs[0].model==='wltoys'&&i<2)?colors[1-i]:colors[i]
+    return {...c,name:String(c.name||'Пилот').slice(0,16),color,ai:network?0:c.ai}
+  })
+  race=createRace(t,cars,value(Math.round(data.laps),1,30,3))
+  $('menu').hidden=true;$('game').hidden=false
+  $('game').style.setProperty('--paint',cars[player].color)
+  $('toast').hidden=true
+  ended=paused=false;adaptive=1
+  if(!renderer){
+    try{renderer=createRenderer($('view'))}catch(err){console.warn(err)}
+    if(!renderer){
+      const {createFallback}=await import('./fallback.js')
+      if(!race)return
+      // A canvas with an allocated but unusable WebGL context cannot switch to Canvas 2D.
+      if(!$('view').getContext('2d')){
+        const fresh=$('view').cloneNode(false)
+        for(const key of ['onpointerdown','onpointermove','onlostpointercapture'])fresh[key]=$('view')[key]
+        $('view').replaceWith(fresh)
+      }
+      limited=true;renderer=createFallback($('view'))
+      toast('WebGL недоступен. Включён вид сверху.')
+    }
+  }
+  if(limited&&opt.cam!==0)opt.cam=3
+  clear();resize();renderer.setup(race);setupMap(t)
+  coach=new LapCoach()
+  lapsSeen=showLapUntil=accum=frames=lastSent=0
+  countdown=3;signal=null;usedHelp=opt.assist
+  inputs=cars.map(()=>({}));lastArrival=cars.map(()=>0)
+  snap=null;lastInput={steer:0,brake:0,throttle:0}
+  clock=paintTime=stamp=fpsTime=performance.now()
+  cancelAnimationFrame(frame);clearInterval(timer)
+  if(network)timer=setInterval(()=>tick(performance.now()),16)
+  frame=requestAnimationFrame(loop)
+}
+function pause(){
+  if(!driving())return
+  paused=true;clear();updateSound(null,null,false);pauseMenu()
+}
+function pauseMenu(){
+  dialog('pause',network?'Меню заезда':'Пауза',`
+    ${network?'<p>Сетевая гонка продолжается. Управление приостановлено.</p>':''}
+    <button id="resume" class="primary">Продолжить</button>
+    <button id="pcontrols">Управление</button><button id="psettings">Настройки</button>
+    ${network?'':'<button id="restart">Начать заново</button>'}
+    <button id="leave">Выйти в меню</button>`)
+  $('resume').onclick=resume;$('pcontrols').onclick=controlMenu;$('psettings').onclick=settings
+  if(!network)$('restart').onclick=solo
+  $('leave').onclick=toMenu
+}
+function resume(){
+  dismiss();clear();resize()
+  if(!network)clock=performance.now()
+  paintTime=performance.now();paused=false
+  if(opt.sound)unlock()
+}
+function results(){
+  const c=race.cars[player]
+  ended=true;paused=false;updateSound(null,null,false);sfx('finish')
+  const rounds=c.laps.map((time,i)=>{
+    const splits=coach.sectors[i]||[0,0,0]
+    return '<tr><td>'+(i+1)+'</td>'+splits.map(s=>'<td>'+fmt(s)+'</td>').join('')+'<td>'+fmt(time)+'</td></tr>'
+  }).join('')
+  const place=standings().indexOf(c)+1
+  dialog('results',race.cars.length===1?'Финиш!':place+' место',`
+    <p>${race.track.name} · ${models[c.config.model]} · ${race.laps} кр.</p>
+    <h3 class="gold">Лучший круг · ${fmt(Math.min(...c.laps))}</h3>
+    <table><thead><tr><th>Пилот</th><th>Лучший круг</th><th>Заезд</th></tr></thead><tbody id="standings"></tbody></table>
+    <details><summary>Мои секторы · возвратов ${c.resets}</summary>
+      <p>Трасса разделена на три равных участка. Время сектора рассчитано по положению машины.</p>
+      <table class="splits"><tr><th>Круг</th><th>С1</th><th>С2</th><th>С3</th><th>Итог</th></tr>${rounds}</table>
+      <button id="export">Сохранить CSV</button></details>
+    ${guest?'<p>Следующий старт объявит ведущий.</p>':'<button id="again" class="primary">'+(network?'Вернуться в комнату':'Ещё заезд')+'</button>'}
+    <button id="leave">Выйти в меню</button>`)
+  $('export').onclick=()=>{
+    const config=c.config
+    const lines=['Трасса;Длина, м;Модель;Привод;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
+    c.laps.forEach((time,i)=>{
+      const fields=[race.track.name,race.track.length.toFixed(3),models[config.model],config.drive,
+        +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,i+1,
+        ...coach.sectors[i].map(s=>s.toFixed(3)),time.toFixed(3)]
+      lines.push(fields.join(';').replaceAll('.',','))
+    })
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}))
+    a.download='virage-'+race.track.id+'-'+config.model+'.csv'
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+  }
+  if(!guest)$('again').onclick=network?()=>{lobby.net.send({t:'end'});toMenu(true)}:solo
+  $('leave').onclick=toMenu
+  scoreboard()
+}
+let cachedScores
+function scoreboard(){
+  if(!$('standings'))return
+  const markup=standings().map((c,i)=>`<tr class="${c.index===player?'gold':''}"><td>${i+1}. ${clean(c.config.name)}</td><td>${fmt(c.laps.length?Math.min(...c.laps):0)}</td><td>${c.finished?fmt(c.finishTime):c.laps.length+' кр.'}</td></tr>`).join('')
+  if(markup!==cachedScores||!$('standings').children.length){$('standings').innerHTML=markup;cachedScores=markup}
+}
+function toMenu(stay=false){
+  clearInterval(timer);cancelAnimationFrame(frame);clear();dismiss()
+  if(network){if(stay===true)lobby.unlock();else lobby.close()}
+  network=guest=paused=ended=false;race=null
+  updateSound(null,null,false);$('game').hidden=true;$('menu').hidden=false;sync()
+  if(stay===true)room()
+}
+
+// The host simulates the entire field. Replicate only the observable state at 25 Hz.
+// Clients predict the short gap between snapshots for rendering, never for timing laps.
+const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets'.split(' ')
+function snapshot(){
+  const cars=race.cars.map(c=>[
+    fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
+    c.laps,c.flipped,c.offTrack,c.broken,c.finished])
+  lobby.net.send({t:'state',time:race.time,cd:countdown,cars})
+}
+function receive(id,data){
+  if(data.t==='start'&&!race&&screen==='lobby')return launch(data)
+  if(!network||!race)return
+  if(data.t==='end'&&guest)return toMenu(true)
+  if(data.t==='input'&&!guest){
+    const i=ids.indexOf(id)
+    if(i<=0)return
+    inputs[i]={steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),reset:!!data.r}
+    lastArrival[i]=performance.now()
+    return
+  }
+  if(data.t!=='state'||!guest||!(data.time>=race.time)||!Number.isFinite(data.time))return
+  if(!Array.isArray(data.cars)||data.cars.length!==race.cars.length)return
+  for(const a of data.cars){
+    if(!Array.isArray(a)||!Array.isArray(a[0])||a[0].length!==fields.length||!a[0].every(Number.isFinite)||
+       !Array.isArray(a[1])||a[1].length>race.laps||!a[1].every(Number.isFinite))return
+  }
+  countdown=value(data.cd,0,3);race.time=data.time
+  for(let i=0;i<data.cars.length;i++){
+    const c=race.cars[i],a=data.cars[i]
+    fields.forEach((k,j)=>c[k]=a[0][j])
+    c.laps=a[1];c.flipped=a[2];c.offTrack=a[3];c.broken=a[4];c.finished=a[5]
+  }
+  if(!ended)coach.observe(race,race.cars[player])
+  snap={at:performance.now(),cars:data.cars}
+  dirty=true
+}
+function tick(now){
+  if(!race||!network&&(paused||ended))return
+  const dt=value((now-clock)/1000,0,network?1.2:.25)
+  if(dt<.001)return
+  clock=now
+  const send=network&&(now-lastSent>=38||requestReset)
+  if(driving()&&(!guest||send)){
+    lastInput=readInput(Math.min(.08,(now-stamp)*.001))
+    usedHelp||=opt.assist
+    stamp=now
+  }else if(!driving())lastInput={steer:0,throttle:0,brake:1}
+  if(guest){
+    if(send){
+      lobby.net.send({t:'input',s:lastInput.steer,g:lastInput.throttle,b:lastInput.brake,r:lastInput.reset})
+      lastSent=now;requestReset=false
+    }
+    return
+  }
+  const step=1/120
+  accum+=dt
+  inputs[0]=lastInput
+  if(network)for(let i=1;i<inputs.length;i++)if(now-lastArrival[i]>480)inputs[i]={brake:1}
+  while(accum>=step){
+    accum-=step
+    if(countdown>0){countdown=Math.max(0,countdown-step);continue}
+    stepRace(race,inputs,step)
+    if(!ended)coach.observe(race,race.cars[player])
+    requestReset=false
+  }
+  if(send){lastSent=now;snapshot();dirty=true}
+}
+function loop(now){
+  if(!race)return
+  frame=requestAnimationFrame(loop)
+  const dt=value((now-paintTime)/1000,.001,.15);paintTime=now
+  tick(performance.now())
+  if(ended||paused&&!network){
+    if(ended&&dirty){scoreboard();dirty=false}
+    return
+  }
+  if(guest&&snap){
+    const lag=value((now-snap.at)*.001,0,.075)
+    race.cars.forEach((c,i)=>{
+      const p=snap.cars[i][0]
+      c.x=p[0]+lag*c.vx;c.z=p[1]+lag*c.vz;c.yaw=p[2]+lag*c.yawRate
+    })
+  }
+  const c=race.cars[player]
+  if(!paused){
+    const ghost=opt.ghost&&race.cars.length===1?coach.ghost(race.time-c.lapStart):null
+    renderer.render(race,player,opt.cam,opt.line,dt,ghost)
+    hud(lastInput)
+    if(!countdown&&opt.sound)updateSound(c,lastInput,true)
+  }
+  if(c.finished){if(lapsSeen<c.laps.length)record(c);results();return}
+  frames++
+  if(now-fpsTime>=1200){
+    const fps=frames*1000/(now-fpsTime)
+    if(opt.fps)$('fpsReadout').textContent=Math.round(fps)+' FPS'
+    if(opt.quality==='auto'&&fps<43&&adaptive>.56&&!paused&&!document.hidden){adaptive*=.84;resize()}
+    frames=0;fpsTime=now
+  }
+}
