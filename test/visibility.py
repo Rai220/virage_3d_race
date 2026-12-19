@@ -45,8 +45,9 @@ HELPERS = """
     }
     gl.enable(gl.SCISSOR_TEST);gl.scissor(l,b,w,h)
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT)
-    draw(own.chassis,c.x,c.y,c.z,c.yaw,c.pitch,c.roll,.029)
-    draw(own.shell,c.x,c.y,c.z,c.yaw,c.pitch,c.roll,.029)
+    poseWheels(c)
+    draw(own.chassis,c.x,c.y+c.heave,c.z,c.yaw,c.pitch,c.roll,.029)
+    draw(own.shell,c.x,c.y+c.heave,c.z,c.yaw,c.pitch,c.roll,.029)
     const mask=read()
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT)
     return ()=>{
@@ -152,6 +153,10 @@ def check(page):
             route.fulfill(content_type="text/javascript", body=code)
         elif path in (
             "sim.js",
+            "impacts.js",
+            "dynamics.js",
+            "hall.js",
+            "effects.js",
             "tracks.js",
             "pilot.js",
             "sight.js",

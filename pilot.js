@@ -8,6 +8,7 @@ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 const plasticGray=0x222833, rubber=0x161a21, carbon=0x303641, edge=0x4c5663, metal=0xb5c0c7, yellow=0xffc21a
 
 function tube(m,a,b,ra,rb,color,n=10){
+  if(m.lite)n=Math.min(7,n)
   const d=unit(add(b,a,-1))
   const u=unit(cross(d,Math.abs(d[1])>.95?[1,0,0]:[0,1,0]))
   const v=cross(d,u)
@@ -25,6 +26,7 @@ function tube(m,a,b,ra,rb,color,n=10){
 }
 
 function oval(m,x,y,z,rx,ry,rz,color,n=12,lat=7){
+  if(m.lite){n=7;lat=4}
   const point=(i,j)=>{
     const a=i*TAU/n,b=(j/lat-.5)*PI
     const X=cos(a)*cos(b),Z=sin(a)*cos(b),Y=sin(b)
@@ -76,6 +78,7 @@ function point(p,brightness,wheel=0,gas=0){
 // A continuous elliptical loft with a transported section frame. Each row is
 // centre, two radii, wheel weight, trigger weight and local ambient light.
 function loft(m,rows,across,col,n=16,steps=3){
+  if(m.lite){n=Math.min(n,8);steps=1}
   const surface=[]
   let last,u=across
   for(let i=0;i<(rows.length-1)*steps+1;i++){
@@ -169,7 +172,7 @@ function digit(m,path,radius,side,nail=true){
     section([...add(last,f,base*t),last[3],last[4]],base*Math.sqrt(1-t*t),1.03-t*.14)
   }
   const rings=loft(m,rows,unit(cross(unit(minus(path[1],path[0])),side)),skin,16,2)
-  if(nail)fingertip(m,rings,start,rings.length-1,side)
+  if(nail&&!m.lite)fingertip(m,rings,start,rings.length-1,side)
 }
 
 // One continuous cuff per arm. The seam and stripe share their edge vertices.
@@ -329,8 +332,9 @@ function transmitterBody(m,screen,bar){
   loft(m,[[-47,-9,-2,6,2,0,0,1],[-47,-26,-6,6,2,0,.7,1],
     [-47,-33,-7,6,2,0,1,1],[-47,-40,-4,6,2,0,1,1]],unitX,yellow,10)
 }
-export function transmitter(Mesh){
+export function transmitter(Mesh,lite=false){
   const model=new Mesh(),screen=new Mesh(),meter=new Mesh()
+  model.lite=screen.lite=lite
   transmitterBody(model,screen,meter)
   radioWheel(model)
   leftHand(model)
@@ -345,8 +349,9 @@ export function transmitter(Mesh){
 }
 
 // Local coordinates: a driver faces -Z and holds a radio in front of their chest.
-export function neighbour(Mesh,side){
+export function neighbour(Mesh,side,lite=false){
   const m=new Mesh(),s=side
+  m.lite=lite
   const shirt=s<0?0x2264a2:0xaa3935,arm=s<0?0x194774:0x74212d
   const hair=s<0?0x412822:0x2b2324,tone=s<0?0xca895d:0xe6a979
   for(const k of [-1,1]){

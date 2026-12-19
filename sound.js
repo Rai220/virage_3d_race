@@ -105,9 +105,9 @@ export function updateSound(car, input, isOn) {
     return
   }
   if (!engine) {
-    const voices = [voice('triangle'), voice('sine'), voice('sine'), voice('noise', true)]
+    const voices = [voice('triangle'), voice('sine'), voice('sine'), voice('noise', true), voice('triangle')]
     for (const v of voices) v.source.start()
-    engine = { voices, next: 0, impact: 0 }
+    engine = { voices, next: 0, impact: 0, steer: car.steer, last: now }
   }
 
   const impact = unit(car.impact)
@@ -126,17 +126,26 @@ export function updateSound(car, input, isOn) {
   engine.phase=car.gearBroken?car.gearPhase:null
   if (now < engine.next) return
   engine.next = now + .022
-  const [shaft, brushes, gears, tires] = engine.voices
+  const [shaft, brushes, gears, tires, servo] = engine.voices
+  const servoSpeed = unit(Math.abs(car.steer-engine.steer) / (8*Math.max(.008,now-engine.last)))
+  engine.steer=car.steer
+  engine.last=now
   const speed = Math.max(0, car.speed || 0)
   const rolling = unit(speed / 1.3)
-  const throttle = input?.throttle || 0
-  const load = unit(Math.abs(throttle) * (car.config?.power ?? 1)) * (1 - unit(input?.brake))
+  const motorCurrent = Math.max(0,car.current-.09)
+  const load = unit(motorCurrent / (car.config.model==='ldrc'?3.5:6.5))
   const slip = unit(car.skid)
   const spinning = car.empty || car.broken || car.flipped || car.finished || car.repair ? 0 : unit(rolling * .6 + load)
-  // 25 mm tire diameter, approximately 5.3 motor turns per revolution at the wheel.
-  const hz = Math.max(48, speed * 67.5 + load * (22 + 115 * slip))
+  // Wheel spin changes pitch even when chassis speed stays nearly constant.
+  const k=car.config.drive==='rwd'?2:0
+  const wheelRate=Math.abs(car.wheels[k].omega+car.wheels[k+1].omega)*.5
+  const driveRatio=car.config.model==='ldrc'?6.5:5.34
+  const hz = Math.max(48, wheelRate*driveRatio/(2*Math.PI)+load*29)
+  const running=!(car.empty||car.broken||car.repair||car.flipped||car.finished)
+  tune(servo,625+450*servoSpeed,running ? .036*servoSpeed : 0,now)
   tune(shaft, hz, .08 * spinning, now)
   tune(brushes, hz * 3, (.044 + .036 * load) * spinning, now)
   tune(gears, Math.min(3700, hz * 11), (.016 + .01 * load) * spinning, now)
-  tune(tires, 360 + 160 * speed + 1250 * slip, car.y > 0 ? 0 : rolling * (.16 + .3 * slip), now)
+  const vibration = unit(Math.abs(car.heave || 0)*1700)
+  tune(tires, 360 + 160 * speed + 1250 * slip, car.y > 0 ? 0 : rolling * (.12 + .08*vibration + .36*slip), now)
 }

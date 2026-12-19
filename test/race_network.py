@@ -132,6 +132,9 @@ def scenario(browser, url):
     guest.wait_for_function("probe.race.cars[1].speed>.2 && probe.race.cars[1].progress>0")
     guest.keyboard.up("w")
     assert host.evaluate("probe.race.cars[0].speed") == 0
+    # The host sends real wheel data, including load, suspension and spin.
+    guest.wait_for_function("""probe.race.cars[1].wheels.every(w =>
+        w.load > 0 && w.spin > 0 && Number.isFinite(w.travel))""")
     print("Guest keyboard steering and throttle reached host; motion replicated",
           [p.evaluate("probe.renderer") for p in [host, guest]], flush=True)
     for page in [guest, host]:

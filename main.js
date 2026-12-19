@@ -30,7 +30,7 @@ function save(key,data){
 }
 const stock=model=>({model,topKmh:ratedSpeed({model})*3.6,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
 const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:4,crowd:true,
-  sound:true,fps:false,quality:'auto',line:true,assist:false,ghost:true,controller:'auto',steer:1,
+  sound:true,fps:false,loads:false,quality:'auto',line:true,assist:false,ghost:true,controller:'auto',steer:1,
   ldrc:stock('ldrc'),wltoys:stock('wltoys'),...load('settings',{})}
 // Keep both tuning profiles and lap history on upgrade. Move the old chase preset to trackside once.
 if(!opt.pilotView){
@@ -195,6 +195,7 @@ function settings(){
     ${select('cam','Камера',cameras,opt.cam)}
     ${select('quality','Графика',{auto:'Авто',low:'Быстро',high:'Чётко'},opt.quality)}
     ${check('crowd','Другие пилоты у трассы',opt.crowd)}
+    ${check('loads','Нагрузка на колёса · T',opt.loads)}
     ${check('fps','Показывать FPS',opt.fps)}
     ${check('sound','Звук',opt.sound)}
     ${check('line','Стрелки траектории',opt.line)}
@@ -209,7 +210,7 @@ function settings(){
     if($('dimensions'))$('dimensions').textContent='Приближённый план. '+(b.maxX-b.minX).toFixed(2).replace('.',',')+' × '+(b.maxZ-b.minZ).toFixed(2).replace('.',',')+' м. Ширина дорожки '+Math.round(t.width*100)+' см.'
   }
   dims()
-  bind('cam quality crowd fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
+  bind('cam quality crowd loads fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
     if(opt.sound)unlock();else updateSound(null,null,false)
     dims();adaptive=1
     if(race)resize()
@@ -235,7 +236,7 @@ function controlMenu(){
   dialog('controls','Управление',`<button id="connection"><i></i>Подключить пульт по USB</button><div class="settings">${select('controller','Способ',{auto:'Авто',mouse:'Мышь',touch:'Экранные стики',keys:'Клавиши'},opt.controller)}
     <p>В режиме «Авто» работают клавиши, геймпад и сенсорный экран.</p>
     <p><kbd>W</kbd> <kbd>S</kbd> Газ и задний ход · <kbd>A</kbd> <kbd>D</kbd> Руль<br>Можно использовать стрелки. Нажимайте коротко для лёгкого поворота. Пробел — тормоз, Shift — половина газа.</p>
-    <p><kbd>C</kbd> Камера · <kbd>R</kbd> На трассу · <kbd>B</kbd> Боксы · <kbd>Esc</kbd> Пауза</p>
+    <p><kbd>C</kbd> Камера · <kbd>R</kbd> На трассу · <kbd>B</kbd> Боксы · <kbd>Esc</kbd> Пауза<br><kbd>T</kbd> Нагрузка на колёса. Красный цвет означает скольжение.</p>
     <p>Мышью зажмите левую кнопку в любом месте трассы. Смещайте от точки нажатия в стороны для руля, вверх для газа и вниз для заднего хода. На экране используйте два стика.</p>
     ${slider('steer','Максимальный поворот руля',40,100,opt.steer)}
     </div><button class="primary" id="done">Готово</button>`)
@@ -339,6 +340,7 @@ window.addEventListener('keydown',e=>{
   if(keys.includes(e.code)){e.preventDefault();down.add(e.code)}
   if(e.repeat)return
   if(e.code==='KeyC')camera()
+  if(e.code==='KeyT'&&driving()){opt.loads=!opt.loads;saveSettings()}
   if(e.code==='KeyR')reset()
   if(e.code==='KeyB')requestPitStop()
   if(e.code==='Escape'||e.code==='KeyP'){e.preventDefault();pause()}
@@ -424,8 +426,55 @@ function drawMap(){
 }
 const standings=()=>race.cars.slice().sort((a,b)=>a.finished&&b.finished?a.finishTime-b.finishTime:b.progress-a.progress)
 let coach, lapsSeen=0,signal,showLapUntil=0
+// Optional teaching overlay: per-wheel percentages of the total current
+// contact load. Zero load in flight. Red marks combined longitudinal/lateral slip.
+const tireChart=$('axleChart').getContext('2d')
+let chartStamp=-1
+function wheelLoads(c){
+  $('axleChart').hidden=!opt.loads
+  if(!opt.loads||Math.abs(race.time-chartStamp)<.05)return
+  chartStamp=race.time
+  const g=tireChart, w=c.wheels
+  const total=w[0].load+w[1].load+w[2].load+w[3].load
+  g.setTransform(2,0,0,2,0,0)
+  g.clearRect(0,0,160,138)
+  g.textAlign='center'
+  g.font='600 12px Golos, sans-serif'
+  g.fillStyle='#c6d0dd'
+  g.fillText('Нагрузка',80,18)
+  g.lineWidth=3
+  g.strokeStyle='#707d8c'
+  g.beginPath()
+  for(const y of [44,88]){g.moveTo(55,y);g.lineTo(105,y)}
+  g.moveTo(80,44);g.lineTo(80,88);g.stroke()
+  g.fillStyle='#e0e5ed'
+  g.beginPath();g.moveTo(80,28);g.lineTo(86,36);g.lineTo(74,36);g.fill()
+  const air=c.flipped||c.y>0||c.inPit
+  let slipping=false
+  for(let i=0;i<4;i++){
+    const v=w[i],right=i%2,y=i<2?44:88
+    const load=air?0:total?v.load/total:.25
+    const slip=v.skid>.40&&load>0
+    slipping||=slip
+    const color=slip?'#ff745b':load>.36?'#ffcc21':'#79e0bc'
+    g.save()
+    g.translate(right?105:55,y)
+    g.rotate(v.angle)
+    g.fillStyle='#344050';g.fillRect(-8,-15,16,30)
+    g.fillStyle=color
+    const h=Math.min(26,load*52)
+    g.fillRect(-6,13-h,12,h)
+    g.restore()
+    g.fillStyle=slip?color:'#fff'
+    g.fillText(Math.round(100*load)+'%',right?135:25,y+4)
+  }
+  g.fillStyle=slipping?'#ff947a':'#aebfce'
+  g.font='500 11px Golos, sans-serif'
+  g.fillText(air?'Нет контакта':slipping?'Скольжение':'Сцепление',80,125)
+}
 function hud(inp){
   const c=race.cars[player], elapsed=race.time-c.lapStart
+  wheelLoads(c)
   if(c.laps.length>lapsSeen){
     lapsSeen=c.laps.length;showLapUntil=race.time+1.75
     record(c)
@@ -464,9 +513,9 @@ function hud(inp){
   $('steering').style.left=50+46*inp.steer+'%'
   $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
   $('pedal').style.background=inp.brake||inp.throttle<0?'#ff6355':'#5ce2a3'
-  $('cockpit').hidden=limited||opt.cam!==1||c.offTrack||c.flipped
+  $('cockpit').hidden=limited||opt.cam!==1||c.offTrack||c.flipped||c.y>0
   $('wheel').style.transform='rotate('+c.steer*3.6+'rad)'
-  $('map').hidden=opt.cam>=2
+  $('map').hidden=opt.cam>=2||(opt.loads&&(!$('touch').hidden||innerHeight<550))
   if(!$('map').hidden)drawMap()
 }
 const lobby=createLobby({
@@ -540,6 +589,7 @@ async function launch(data){
   }
   if(limited&&opt.cam!==0)opt.cam=3
   clear();resize();renderer.setup(race);setupMap(t)
+  chartStamp=-1
   coach=new LapCoach()
   lapsSeen=showLapUntil=accum=frames=lastSent=0
   countdown=3;signal=null;usedHelp=opt.assist
@@ -623,12 +673,14 @@ function toMenu(stay=false){
 
 // The host simulates the entire field. Replicate only the observable state at 25 Hz.
 // Clients predict the short gap between snapshots for rendering, never for timing laps.
-const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase'.split(' ')
+const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking'.split(' ')
 function snapshot(){
   const cars=race.cars.map(c=>[
     fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
     c.laps,c.flipped,c.offTrack,c.broken,c.finished,c.gearBroken,c.inPit,c.empty,
-    c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll]])
+    c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll],
+    c.wheels.map(w=>[Math.round(w.angle*1e4),Math.round(w.spin*1e3),Math.round(w.omega*10),
+      Math.round(w.travel*1e5),Math.round(w.skid*100),Math.round(w.load*100)])])
   lobby.net.send({t:'state',time:race.time,cd:countdown,cars})
 }
 function receive(id,data){
@@ -646,7 +698,9 @@ function receive(id,data){
   if(!Array.isArray(data.cars)||data.cars.length!==race.cars.length)return
   for(const a of data.cars){
     if(!Array.isArray(a)||!Array.isArray(a[0])||a[0].length!==fields.length||!a[0].every(Number.isFinite)||
-       !Array.isArray(a[1])||a[1].length>race.laps||!a[1].every(Number.isFinite))return
+       !Array.isArray(a[1])||a[1].length>race.laps||!a[1].every(Number.isFinite)||
+       !Array.isArray(a[10])||a[10].length!==4||
+       !a[10].every(w=>Array.isArray(w)&&w.length===6&&w.every(Number.isFinite)))return
   }
   countdown=value(data.cd,0,3);race.time=data.time
   for(let i=0;i<data.cars.length;i++){
@@ -654,6 +708,12 @@ function receive(id,data){
     fields.forEach((k,j)=>c[k]=a[0][j])
     c.laps=a[1];c.flipped=a[2];c.offTrack=a[3];c.broken=a[4];c.finished=a[5]
     c.gearBroken=!!a[6];c.inPit=!!a[7];c.empty=!!a[8]
+    c.reverse=c.u<-.045
+    for(let j=0;j<4;j++){
+      const w=c.wheels[j],v=a[10][j]
+      w.angle=v[0]/1e4;w.spin=v[1]/1e3;w.omega=v[2]/10
+      w.travel=v[3]/1e5;w.skid=v[4]/100;w.load=v[5]/100
+    }
     const p=a[9]
     c.shell=Array.isArray(p)&&p.length===6&&p.every(Number.isFinite)?
       {x:p[0],y:p[1],z:p[2],yaw:p[3],pitch:p[4],roll:p[5]}:null
@@ -708,21 +768,28 @@ function loop(now){
     race.cars.forEach((c,i)=>{
       const p=snap.cars[i][0]
       c.x=p[0]+lag*c.vx;c.z=p[1]+lag*c.vz;c.yaw=p[2]+lag*c.yawRate
+      c.wheels.forEach((w,j)=>{w.spin=snap.cars[i][10][j][1]/1000+lag*w.omega})
     })
   }
   const c=race.cars[player]
   if(!paused){
     const ghost=opt.ghost&&race.cars.length===1?coach.ghost(race.time-c.lapStart):null
-    renderer.render(race,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd)
+    renderer.render(race,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
     hud(lastInput)
     if(!countdown&&opt.sound)updateSound(c,lastInput,true)
   }
   if(c.finished){if(lapsSeen<c.laps.length)record(c);results();return}
   frames++
-  if(now-fpsTime>=1200){
+  // Tune render resolution during the start lights. A slow renderer must
+  // leave the main thread available for RC input and WebSocket events.
+  if(now-fpsTime>=(countdown>0?480:1200)){
     const fps=frames*1000/(now-fpsTime)
     if(opt.fps)$('fpsReadout').textContent=Math.round(fps)+' FPS'
-    if(opt.quality==='auto'&&fps<43&&adaptive>.56&&!paused&&!document.hidden){adaptive*=.84;resize()}
+    if(opt.quality==='auto'&&fps<43&&adaptive>.34&&!paused&&!document.hidden){
+      const pixels=Math.max($('view').width,$('view').height)
+      const scale=Math.max(.34,Math.min(adaptive*.89,pixels/1520*Math.sqrt(fps/52)))
+      if(scale<adaptive-.025){adaptive=scale;resize()}
+    }
     frames=0;fpsTime=now
   }
 }

@@ -247,3 +247,37 @@ test('a six-car grid can pass a stationary human and finish a race on the narrow
   assert.ok(!race.cars[0].finished)
   assert.ok(race.cars.slice(1).every(c => c.finished && c.laps.length === 3))
 })
+
+test('a nose strike pitches over the bumper, unloads all tires and settles without repeat damage', () => {
+  const race=createRace(straight,[{model:'wltoys'}])
+  const c=race.cars[0]
+  c.z=.416
+  c.yaw=Math.PI/2
+  c.vz=2.5
+  stepRace(race,[],.05)
+  assert.ok(c.offTrack && c.y>0 && c.pitch>0)
+  assert.ok(c.wheels.every(w=>!w.load && !w.fx && !w.fy && !w.skid))
+  stepRace(race,[],.8)
+  assert.ok(c.flipped && c.y===0 && c.air===null)
+  assert.ok(Math.sin(c.yaw)<-.9, 'a nose-first half turn reverses the heading')
+  const damage=c.damage
+  stepRace(race,[],1)
+  near(c.damage,damage)
+  recover(race,c)
+  assert.ok(c.wheels.every(w=>w.spin===0 && w.travel===0))
+})
+
+test('track seams affect the wheel that crosses first, without frame-rate-dependent noise', () => {
+  for(const model of ['ldrc','wltoys']){
+    const r=createRace(getTrack('virage'),[{model}])
+    const c=r.cars[0],b=specs[model]
+    c.x=1.5-b.wheelbase/2
+    c.s=.1-b.wheelbase/2
+    c.progress=c.s
+    stepRace(r)
+    near(c.wheels[0].height,.0005)
+    near(c.wheels[1].height,.0005)
+    near(c.wheels[2].height,0)
+    assert.ok(c.pitch>0 && c.heave>0)
+  }
+})

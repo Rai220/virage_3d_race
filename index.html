@@ -22,6 +22,10 @@
 <link rel="modulepreload" href="sight.js">
 <link rel="modulepreload" href="laps.js">
 <link rel="modulepreload" href="sim.js">
+<link rel="modulepreload" href="dynamics.js">
+<link rel="modulepreload" href="impacts.js">
+<link rel="modulepreload" href="hall.js">
+<link rel="modulepreload" href="effects.js">
 <link rel="modulepreload" href="render.js">
 <link rel="modulepreload" href="sound.js">
 <link rel="modulepreload" href="net.js">
@@ -99,6 +103,7 @@
   <div class="hud">
     <div id="stats"><div id="place"></div><div><small>Круг</small><b id="lap"></b></div><div><small>Время круга</small><b id="time"></b></div><div id="bestCell"><small>Лучший</small><b id="best"></b></div></div>
     <div class="gameTools"><button data-action="pit" id="pitButton" hidden title="В боксы (B)" aria-label="В боксы"><i data-icon="pit"></i><span>Боксы</span></button><button data-action="reset" title="Вернуться на трассу (R)" aria-label="На трассу"><i data-icon="reset"></i></button><button data-action="camera" title="Камера (C)" aria-label="Камера"><i data-icon="camera"></i></button><button data-action="pause" title="Пауза (Esc)" aria-label="Пауза"><i data-icon="pause"></i></button></div>
+    <canvas id="axleChart" width="320" height="276" aria-label="Нагрузка и скольжение четырёх колёс" hidden></canvas>
     <div id="map"><canvas width="396" height="246"></canvas></div>
     <div id="message"></div><div id="count"></div>
     <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div></div>

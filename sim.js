@@ -2,11 +2,15 @@
 // LD2801 / K989 dimensions, club speed limits. Tire, motor response, CG and impact coefficients
 // are model parameters, not measurements of a particular chassis.
 import {initBattery, stepBattery, packs, ratedSpeed} from './battery.js'
+import {carContact, railContact} from './impacts.js'
+import {newWheels, driveWheels} from './dynamics.js'
 
 export const specs = {
   ldrc:   { length: .168, width: .082, height: .057, wheelbase: .1024, maxSpeed: packs.ldrc.speed,
+            track: .070, radius: .0125,
             mass: .15, mu: .88, cg: .021, accel: 3.7, steer: .48, servo: 7.5, suspension: false },
   wltoys: { length: .165, width: .080, height: .058, wheelbase: .098, maxSpeed: packs.wltoys.speed,
+            track: .070, radius: .0125,
             mass: .2, mu: 1.03, cg: .018, accel: 8.0, steer: .45, servo: 9.2, suspension: true },
 }
 const G = 9.81, TAU = 2 * Math.PI
@@ -41,7 +45,8 @@ export function createRace(track, configs, laps = 3) {
       index, config: setup(cfg), s, d, progress,
       x: p.x - Math.sin(p.yaw) * d, z: p.z + Math.cos(p.yaw) * d, yaw: p.yaw,
       vx: 0, vz: 0, speed: 0, u: 0, yawRate: 0, steer: 0, ax: 0, az: 0, skid: 0,
-      y: 0, vy: 0, roll: 0, pitch: 0, rollRate: 0, pitchRate: 0,
+      wheels: newWheels(), duty: 0, heave: 0, heaveRate: 0, braking: 0, reverse: false,
+      air: null, y: 0, vy: 0, roll: 0, pitch: 0, rollRate: 0, pitchRate: 0,
       impact: 0, damage: 0, flipped: false, broken: false, offTrack: false,
       shell: null, gearBroken: false, gearPhase: 0, drift: 0, frontSkid: 0, rearSkid: 0,
       inPit: false, pitHeld: false,
@@ -60,10 +65,36 @@ function reposition(race, c) {
   c.z = p.z
   c.yaw = p.yaw
   c.resets++
+  c.air = null
+  c.wheels = newWheels()
+  c.heave = c.heaveRate = c.duty = c.braking = 0
+  c.reverse = false
   c.vx = c.vz = c.speed = c.u = c.yawRate = c.steer = c.ax = c.az = c.skid = 0
   c.y = c.vy = c.roll = c.pitch = c.rollRate = c.pitchRate = 0
   c.impact = c.drift = c.frontSkid = c.rearSkid = c.stuck = c.think = c.lane = c.d = 0
   c.flipped = c.offTrack = false
+}
+
+// The carpet consists of half-metre tiles. Sample in world coordinates so
+// that the same line always excites the same wheel at any simulation rate.
+function jointHeight(x) {
+  const r = x * 2
+  const d = Math.abs(r - Math.round(r))
+  return d < .044 ? .0005 * (1 - d / .044) ** 2 : 0
+}
+
+function sampleSurface(c, track) {
+  const b = body(c), p = track.sample(c.s)
+  const co = Math.cos(c.yaw), si = Math.sin(c.yaw)
+  const ct = Math.cos(c.yaw - p.yaw), st = Math.sin(c.yaw - p.yaw)
+  for (let i = 0; i < 4; i++) {
+    const f = (i < 2 ? .5 : -.5) * b.wheelbase, r = (i % 2 ? .5 : -.5) * b.track
+    const x = c.x + co*f - si*r, z = c.z + si*f + co*r
+    const d = c.d + st*f + ct*r - .5*p.k*(ct*f - st*r)**2
+    // A low beveled lip just inside the rail. The kerb is separate from the wall.
+    const edge = clamp(1 - (track.width/2 - Math.abs(d))/.027, 0, 1)
+    c.wheels[i].height = jointHeight(x) + jointHeight(z) + .0035*edge
+  }
 }
 
 // A marshal puts the chassis back on its wheels. Damage, charge, distance and time survive.
@@ -86,15 +117,29 @@ function looseBody(s, dt) {
   s.x += s.vx * dt
   s.z += s.vz * dt
   s.yaw += s.spin * dt
-  s.vy -= G * dt
-  s.y = Math.max(0, s.y + s.vy * dt)
   if (s.y > 0) {
+    s.y = Math.max(0, s.y + (s.vy - .5 * G * dt) * dt)
+    s.vy -= G * dt
     s.roll += s.spin * dt * 1.4
-    s.pitch += dt * 4
+    s.pitch += s.spin * dt * .5
+    if (s.y === 0) {
+      s.vx *= .48
+      s.vz *= .48
+      s.spin *= .58
+      if (s.vy < -.55) {
+        s.y = .0001
+        s.vy *= -.21
+      }
+    }
   } else {
-    s.roll = Math.round(s.roll / Math.PI) * Math.PI
-    s.pitch = 0
-    s.stopped = true
+    // A light cover skips once on the carpet, then slides and settles.
+    const drag = Math.max(0, 1 - 6.6 * dt / Math.max(.001, Math.hypot(s.vx,s.vz)))
+    s.vx *= drag
+    s.vz *= drag
+    s.spin = approach(s.spin,0,36*dt)
+    s.roll = approach(s.roll,Math.round(s.roll/Math.PI)*Math.PI,13*dt)
+    s.pitch = approach(s.pitch,0,13*dt)
+    s.stopped = !s.spin && !s.pitch && !s.vx && !s.vz && Math.abs(Math.sin(s.roll)) < 1e-5
   }
 }
 
@@ -117,214 +162,80 @@ function topSpeed(c) {
   return c.gearBroken ? Math.min(.84, max * .32) : max
 }
 
-// The ESC sets motor voltage. At a fixed command, back EMF reduces torque as speed rises.
-function drive(c, input, dt) {
-  const cfg = c.config, b = body(c)
-  const cos = Math.cos(c.yaw), sin = Math.sin(c.yaw)
-  const u = c.vx * cos + c.vz * sin, v = c.vz * cos - c.vx * sin
-  const gas = clamp(input.throttle || 0, -1, 1)
-  const braking = clamp(input.brake || 0, 0, 1)
-  const steer = clamp(input.steer || 0, -1, 1) * b.steer * (1 - .18 * c.damage)
-  c.steer = approach(c.steer, steer, b.servo * dt)
-  const pwm = gas * cfg.power * (gas < 0 ? .44 : 1)
-  const maxSpeed = Math.max(.05, topSpeed(c))
-  const rolling = .38 + .035 * Math.abs(u)
-  if (c.gearBroken) c.gearPhase = (c.gearPhase + (5 + 11 * Math.abs(pwm)) * dt) % 1
-  const teeth = c.gearBroken ? (c.gearPhase < .45 ? .04 : .37) : 1
-  const acceleration = b.accel * cfg.motor * (1 - .22 * c.damage) * c.battery.factor * teeth
-  const motor = acceleration * (pwm - u / maxSpeed) + rolling * pwm
-  // Coast at neutral, stronger motor braking when the throttle is backed off or reversed.
-  const thrust = pwm * u < 0 ? Math.sign(pwm) * b.accel * Math.abs(gas)
-    : motor * u < 0 ? motor * (pwm === 0 ? .32 : .68) : motor
-  const brake = Math.min(Math.abs(u) / dt, braking * 11 + rolling) * -Math.sign(u)
-  const side = b.width * .43
-  const wheel = b.wheelbase / 2
-  // The suspended chassis builds load transfer more gradually. Its roll and pitch
-  // springs are integrated below, separately from airborne rotation.
-  const pitchLoad = b.suspension ? .55 * c.ax + .45 * c.pitch / .005 : c.ax
-  const rollLoad = b.suspension ? .55 * c.az - .45 * c.roll / .008 : c.az
-  const frontLoad = clamp(.5 - pitchLoad * b.cg / (G * b.wheelbase), .2, .8)
-  const loadShift = clamp(Math.abs(rollLoad) * b.cg / (G * side), 0, .85)
-  const split = cfg.drive === 'awd' ? .5 : cfg.drive === 'rwd' ? 0 : 1
-  const peak = b.mu * cfg.grip * G
-  const demand = Math.abs(Math.tan(c.steer)) * u * u / (peak * b.wheelbase)
-  // On a rigid chassis at high lateral demand, both driven axles scrub simultaneously.
-  // Recover grip progressively when the driver lifts or unwinds the steering.
-  const overload = clamp((demand - 1) * .72, 0, 1) * Math.abs(pwm)
-  c.drift += (overload - c.drift) * Math.min(1, dt * (overload > c.drift ? 19 : 9))
-  const grip = peak * (1 - c.drift * (b.suspension ? .075 : .31))
-  let fx = 0, fz = 0, torque = 0, slip = 0
-
-  // Two axle contact patches in their respective wheel frames. Forces per unit mass.
-  for (let front = 0; front < 2; front++) {
-    const a = front ? wheel : -wheel
-    const cs = front ? Math.cos(c.steer) : 1, sn = front ? Math.sin(c.steer) : 0
-    const lateral = v + a * c.yawRate
-    const slipV = lateral * cs - u * sn
-    const speed = u * cs + lateral * sn
-    const load = front ? frontLoad : 1 - frontLoad
-    const fraction = front ? split : 1 - split
-    const diff = !fraction || (front ? cfg.frontDiff : cfg.rearDiff)
-    // During a power slide the rigid live rear axle unloads the inside wheel.
-    // Without independent suspension the outside wheel cannot regain all that grip.
-    const scrubLoss = !front && !diff && !b.suspension ? .27 * c.drift : 0
-    const limit = grip * load * (1 - scrubLoss)
-    // An open differential sends equal torque to both wheels, limited by the inside tire.
-    // A spool can use both loads but resists unequal left/right rolling speeds in a turn.
-    const capacity = diff ? limit * (1 - loadShift) : limit
-    const requested = thrust * fraction * (1 - braking)
-    const longitudinal = clamp(clamp(requested, -capacity, capacity) + load * brake, -limit, limit)
-    const available = Math.sqrt(Math.max(0, limit * limit - longitudinal * longitudinal))
-    const slipRatio = slipV / Math.max(Math.abs(speed), .76 * cfg.grip)
-    const sideDemand = 8.8 * slipRatio * limit
-    const slide = Math.max(0, Math.abs(slipRatio) - .14)
-    const force = -clamp(sideDemand, -available, available) / (1 + Math.min(.28, slide * .4))
-    if (!diff) {
-      const scrub = clamp(c.yawRate * side * 3 / Math.max(.8, Math.abs(speed)), -.23, .23)
-      torque -= scrub * available * side
-    }
-    const lateralForce = force * cs + longitudinal * sn
-    fx += longitudinal * cs - force * sn
-    fz += lateralForce
-    torque += a * lateralForce
-    const skid = clamp(Math.max(slide * 3, (Math.abs(requested) - capacity) / limit), 0, 1)
-    if (front) c.frontSkid = skid
-    else c.rearSkid = skid
-    slip = Math.max(slip, skid)
-  }
-  c.skid = clamp(slip, 0, 1)
-  c.vx += (fx * cos - fz * sin) * dt
-  c.vz += (fx * sin + fz * cos) * dt
-  c.yawRate += torque * dt * 12 / (b.length ** 2 + b.width ** 2)
-  c.ax += (fx - c.ax) * Math.min(1, dt * 24)
-  c.az += (fz - c.az) * Math.min(1, dt * 24)
-  if (b.suspension) {
-    c.rollRate += ((-c.az * .008 - c.roll) * 1600 - 56 * c.rollRate) * dt
-    c.pitchRate += ((c.ax * .005 - c.pitch) * 2000 - 65 * c.pitchRate) * dt
-    c.roll += c.rollRate * dt
-    c.pitch += c.pitchRate * dt
-  } else {
-    c.roll = -c.az * .003
-    c.pitch = c.ax * .002
-  }
-  // A loaded outside tire can catch when grip returns during a broadside slide.
-  // Compare lateral kinetic energy to the CG lift needed to pivot over the wheel.
-  const lift = Math.hypot(side, b.cg) - b.cg
-  const trip = v * v * (b.suspension ? .07 : .49) > 2 * G * lift
-  if (trip && c.drift > .26 && overload < .12 && -Math.sign(v) * fz > peak * .46) {
-    c.y = .001
-    c.vy = .9
-    c.rollRate = Math.sign(v) * 17
-    c.pitchRate = 0
-    c.vx *= .26
-    c.vz *= .26
-    c.yawRate *= .4
-  }
-}
-
+// Integrate one rotation about the horizontal launch axis. Independent Euler
+// increments can incorrectly land a car upright after an oblique half-turn.
 function flight(c, dt) {
+  if (!c.air) {
+    const rate = Math.hypot(c.rollRate, c.pitchRate) || 1
+    c.air = {rx:c.rollRate/rate, rz:c.pitchRate/rate, rate, phase:0,
+      roll:c.roll, pitch:c.pitch, heading:c.yaw, settling:false}
+    c.heave = c.heaveRate = 0
+  }
+  const a = c.air
+  c.y += (c.vy - G * dt * .5) * dt
   c.vy -= G * dt
-  c.y += c.vy * dt
-  c.roll += c.rollRate * dt
-  c.pitch += c.pitchRate * dt
+  if (a.settling) {
+    c.pitch = approach(c.pitch,0,dt*12)
+    c.roll = approach(c.roll,a.rest,dt*12)
+    if (c.y > 0) return
+    c.y = c.vy = c.rollRate = c.pitchRate = c.pitch = 0
+    c.roll = a.rest
+    c.air = null
+    return
+  }
+  a.phase += a.rate * dt
+  const sn = Math.sin(a.phase), cs = Math.cos(a.phase)
+  const dx = cs + a.rx*a.rx*(1-cs), dz = a.rx*a.rz*(1-cs)
+  c.yaw = a.heading + Math.atan2(dz, dx)
+  a.heading += c.yawRate * dt
+  c.pitch = a.pitch + Math.asin(clamp(a.rz*sn,-1,1))
+  c.roll = a.roll + Math.atan2(a.rx*sn,cs)
   if (c.y > 0) return
-  c.y = 0
   c.flipped = Math.cos(c.roll) * Math.cos(c.pitch) < 0
-  c.roll = c.flipped ? Math.PI * Math.sign(c.roll || c.pitch) : 0
-  c.pitch = 0
+  a.rest = c.flipped ? Math.PI * Math.sign(c.roll || c.pitch || 1) : 0
+  c.y = .0001
   damage(c, -c.vy + (c.flipped ? .8 : 0))
-  c.vy = c.rollRate = c.pitchRate = 0
+  c.vy *= -(body(c).suspension && !c.flipped ? .22 : .14)
   c.vx *= .58
   c.vz *= .58
+  c.yawRate *= .52
+  a.settling = true
+}
+
+function freeWheels(c,dt){
+  const airborne=c.y>0
+  for(const w of c.wheels){
+    w.skid=w.fx=w.fy=w.driveForce=0
+    w.load=airborne||c.flipped?0:body(c).mass*G/4
+    w.omega*=Math.exp(-(airborne?3:16)*dt)
+    w.spin+=w.omega*dt
+    w.travel=approach(w.travel,airborne&&body(c).suspension?-.002:0,.04*dt)
+  }
+  c.skid=c.frontSkid=c.rearSkid=0
 }
 
 function integrate(c, input, dt) {
   c.impact = Math.max(0, c.impact - dt * 3)
-  if (c.y > 0) flight(c, dt)
+  if (c.y > 0) {flight(c,dt);freeWheels(c,dt)}
   else if (c.flipped || c.broken || c.empty || c.offTrack || c.finished) {
     const drag = Math.max(0, 1 - dt * 9 / Math.max(c.speed, .01))
     c.vx *= drag
     c.vz *= drag
     c.yawRate *= drag
-    c.skid = 0
-  } else drive(c, input, dt)
+    freeWheels(c,dt)
+  } else driveWheels(c, input, dt, body(c), topSpeed(c))
   c.x += c.vx * dt
   c.z += c.vz * dt
-  c.yaw += c.yawRate * dt
+  if (!c.air || c.air.settling) c.yaw += c.yawRate * dt
 }
 
-// Soft low curbs. Grazing the rail scrubs speed, hitting it hard launches the chassis.
-function barrier(c, p, width) {
-  const b = body(c), side = Math.sign(p.d)
-  const facing = Math.sin(c.yaw - p.yaw) * side
-  const reach = Math.abs(facing) * b.length / 2 + Math.abs(Math.cos(c.yaw - p.yaw)) * b.width / 2
-  const overlap = Math.abs(p.d) + reach - width / 2
-  if (overlap <= 0) return
-  const nx = -Math.sin(p.yaw) * side, nz = Math.cos(p.yaw) * side
-  const impact = c.vx * nx + c.vz * nz
-  if (impact > 0) damage(c, impact)
-  if (impact > (b.suspension ? 2.22 : 1.65)) {
-    c.offTrack = true
-    c.y = .001
-    c.vy = Math.min(2.1, (b.suspension ? .46 : .57) * impact)
-    c.rollRate = -side * Math.min(15, 5.9 * impact)
-    c.pitchRate = clamp(-facing * impact * 1.75, -6, 6)
-    c.vx *= .51
-    c.vz *= .51
-    c.yawRate *= .4
-    return
-  }
-  c.x -= nx * overlap
-  c.z -= nz * overlap
-  c.d = p.d - side * overlap
-  if (impact <= 0) return
-  const scrub = 1 - Math.min(.32, .17 * impact)
-  c.vx = (c.vx - 1.29 * nx * impact) * scrub
-  c.vz = (c.vz - 1.29 * nz * impact) * scrub
-  c.yawRate = .63 * c.yawRate - 4 * Math.sin(2 * (c.yaw - p.yaw)) * impact
-}
-
-// Three overlapping discs approximate the bumpers and sides of a 1:28 body.
-// Resolve one deepest contact per pair, including angular impulse at the point of impact.
 function contact(a, b) {
-  if (Math.abs(a.x - b.x) > .19 || Math.abs(a.z - b.z) > .19 || Math.abs(a.y - b.y) > .048) return
   const A = body(a), B = body(b)
-  const r = .5 * (A.width + B.width)
-  const ax = .5 * (A.length - A.width) * Math.cos(a.yaw)
-  const az = .5 * (A.length - A.width) * Math.sin(a.yaw)
-  const bx = .5 * (B.length - B.width) * Math.cos(b.yaw)
-  const bz = .5 * (B.length - B.width) * Math.sin(b.yaw)
-  let best = r * r, iBest = 0, jBest = 0, nx = 0, nz = 0
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-    const x = b.x + j * bx - a.x - i * ax, z = b.z + j * bz - a.z - i * az
-    const dd = x * x + z * z
-    if (dd < best) { best = dd; iBest = i; jBest = j; nx = x; nz = z }
+  const impulse = carContact(a, A, b, B)
+  if (impulse > 0) {
+    damage(a, impulse / A.mass)
+    damage(b, impulse / B.mass)
   }
-  if (best >= r * r) return
-  const dist = Math.sqrt(best)
-  nx = dist ? nx / dist : 1
-  nz = dist ? nz / dist : 0
-  const invA = 1 / A.mass, invB = 1 / B.mass
-  const separation = (r - dist) / (invA + invB)
-  a.x -= nx * separation * invA
-  a.z -= nz * separation * invA
-  b.x += nx * separation * invB
-  b.z += nz * separation * invB
-  const armA = (ax * nz - az * nx) * iBest
-  const armB = (bx * nz - bz * nx) * jBest
-  const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz + armA * a.yawRate - armB * b.yawRate
-  if (closing <= 0) return
-  const invIA = 12 * invA / (A.length ** 2 + A.width ** 2)
-  const invIB = 12 * invB / (B.length ** 2 + B.width ** 2)
-  const impulse = 1.24 * closing / (invA + invB + invIA * armA * armA + invIB * armB * armB)
-  a.vx -= nx * impulse * invA
-  a.vz -= nz * impulse * invA
-  a.yawRate -= armA * impulse * invIA
-  b.vx += nx * impulse * invB
-  b.vz += nz * impulse * invB
-  b.yawRate += armB * impulse * invIB
-  damage(a, impulse * invA)
-  damage(b, impulse * invB)
 }
 
 function timing(race, c, dt) {
@@ -337,7 +248,8 @@ function timing(race, c, dt) {
     return
   }
   c.d = p.d
-  barrier(c, p, t.width)
+  const hit = railContact(c, body(c), p, t.width)
+  if (hit > 0) damage(c, hit)
   if (c.offTrack) return
   c.s = p.s
   c.progress += delta
@@ -381,8 +293,11 @@ function pilot(race, c, dt) {
   // The wide championship circuit permits faster lines and later braking.
   // Only change the pilot's commands. The chassis has the same limits as a human's.
   const arenaPro = track.id === 'arena' && level === 3
-  const corner = grip * (arenaPro ? .86 : [0, .21, .34, .55][level])
-  const decel = grip * (arenaPro ? .70 : [0, .24, .35, .49][level])
+  // Rear-only motor braking unloads the driven wheels. Start braking earlier
+  // to avoid saturating rear grip while turning into a fast hairpin.
+  const rearBrake = cfg.drive === 'rwd' && b.suspension
+  const corner = grip * (arenaPro ? (rearBrake ? .74 : .86) : [0, .21, .34, .55][level])
+  const decel = grip * (arenaPro ? (rearBrake ? .40 : .70) : [0, .24, .35, .49][level])
   let speed = arenaPro ? max * .97 : Math.min([0, 1.18, 1.8, 3.2][level], max * .97)
   const horizon = c.speed * .22 + c.speed ** 2 / (2 * decel) + .23
   for (let ahead = 0; ahead < horizon; ahead += .105) {
@@ -444,6 +359,10 @@ function tick(race, inputs, dt) {
     c.resetHeld = !!input.reset
     looseBody(c.shell, dt)
     const stopped = c.repair || c.offTrack || c.broken || c.flipped || c.finished
+    c.braking = stopped ? 0 : clamp(Math.max(input.brake || 0,
+      c.u * (input.throttle || 0) < -.02 ? Math.abs(input.throttle) : 0), 0, 1)
+    c.reverse = !stopped && c.u < -.045
+    if (!stopped && !c.y && race.track.points) sampleSurface(c, race.track)
     stepBattery(c, stopped ? neutral : input, dt)
     if (c.repair > 0) {
       c.repair = Math.max(0, c.repair - dt)

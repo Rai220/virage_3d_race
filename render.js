@@ -1,3 +1,5 @@
+import {clubHall,movingHall,clubCeiling} from './hall.js'
+import {createEffects} from './effects.js'
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
 import {PilotView} from './sight.js'
 import {specs} from './sim.js'
@@ -6,11 +8,27 @@ const {cos,sin,PI,min,max}=Math
 const vs=`
 attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
 uniform vec3 eye,forward,right,up,pos,X,Y,Z;
-uniform vec2 lens,sticks; uniform float overview;
+uniform vec2 lens,sticks;
+uniform float overview;
+uniform vec4 axle[4],travel; uniform mediump vec4 lamps;
+uniform vec2 signalState;
 varying vec4 col; varying vec2 tex; varying float dist;
 void main() {
   vec3 local=p;
-  if(tint.a>2.5){
+  // One batch for all wheel assemblies. Turn about the kingpin (+Y),
+  // roll about the local axle (+Z), then move with the suspension.
+  if(tint.a>=5. && tint.a<9.){
+    vec4 a; float dy;
+    if(tint.a<5.5){a=axle[0];dy=travel.x;}
+    else if(tint.a<6.5){a=axle[1];dy=travel.y;}
+    else if(tint.a<7.5){a=axle[2];dy=travel.z;}
+    else {a=axle[3];dy=travel.w;}
+    vec3 hub=vec3(uv.x,.0125,uv.y);
+    local-=hub;
+    local.xy=mat2(a.y,-a.x,a.x,a.y)*local.xy;
+    local.xz=mat2(a.w,a.z,-a.z,a.w)*local.xz;
+    local+=hub;local.y+=dy;
+  }else if(tint.a==3.){
     // Wheel and finger motion around the right-facing local X axis.
     float a=sticks.x*uv.x;
     local.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*local.yz;
@@ -22,6 +40,25 @@ void main() {
   gl_Position=vec4(dot(v,right)*lens.x,dot(v,up)*lens.y,d*1.0004-mix(.012,.28,overview),d);
   col=tint; tex=uv; dist=d*(1.-overview);
   if(tint.a>2.5)col.a=0.;
+  if(tint.a==4. || tint.a==9.){
+    // Project overhead luminaires onto the shell and tinted glazing.
+    vec3 n=X*uv.x+Y*sqrt(max(0.,1.-dot(uv,uv)))+Z*uv.y;
+    vec3 r=reflect(normalize(v),n);
+    tex=(w.xz+r.xz*1.72/(.42+abs(r.y)))*vec2(.51,.64);
+    col.a=tint.a==4.?3.:4.;
+    col.rgb*=.91+.11*cos(w.x*3.5+w.z*1.6)+.06*cos(w.z*5.8-w.x*1.7);
+  }else if(tint.a==10.){
+    col.rgb=mix(vec3(.62,.055,.075),vec3(1.,.25,.12),lamps.x)*lamps.z;
+  }else if(tint.a==11.){
+    col.rgb=mix(vec3(.47,.18,.12),vec3(.96,.99,1.),lamps.y)*lamps.z;
+  }else if(tint.a==12.){
+    col.rgb*=lamps.z;
+  }else if(tint.a==13.){
+    // Timing loop: red countdown, green start, then a short amber pulse on a lap.
+    float on=step(uv.x,signalState.x);
+    col.rgb=mix(vec3(.13,.15,.18),signalState.y>1.5?vec3(1.,.62,.04):
+      (signalState.y>.5?vec3(.07,1.,.33):vec3(1.,.06,.04)),on);
+  }
   if(tint.a>.5 && tint.a<1.5) {
     // Pools of light from fluorescent fixtures in the club hall.
     col.rgb*=.94+.085*cos(w.x*3.5+w.z*1.6)+.07*cos(w.z*5.8-w.x*1.7);
@@ -31,19 +68,37 @@ const fs=`
 precision mediump float;
 varying vec4 col; varying vec2 tex; varying float dist;
 uniform sampler2D atlas; uniform float ghost;
+uniform vec4 lamps; uniform float lift;
 void main(){
   vec3 c=col.rgb;
   float a=1.;
-  if(col.a<-.5){
+  if(col.a<-1.5){
+    // Soft pools of LED light on the floor. Glowing pixels use a separate
+    // alpha layer, so black carpet and white paint retain their grain.
+    vec2 offset=tex-.5;
+    float d=dot(offset,offset)*4.;
+    float fade=max(0.,1.-d);
+    a=fade*fade*lamps.z;
+    if(col.a< -2.5){
+      c=mix(c,vec3(.93,.96,1.),lamps.y);
+      a*=.13+.48*max(lamps.x,lamps.y);
+    }else a*=.23;
+  }else if(col.a<-.5){
     float r=length(max(abs(tex-.5)-vec2(.27,.22),vec2(0.)));
-    a=.77*(1.-smoothstep(0.,.23,r));
+    a=.77*(1.-smoothstep(0.,.23+lift*.18,r))*(1.-lift*.76);
+  }else if(col.a>2.5){
+    vec2 band=abs(fract(tex)-.5);
+    float light=(1.-smoothstep(.08,.24,band.x))*(1.-smoothstep(.026,.106,band.y));
+    float glass=step(3.5,col.a);
+    float strength=.5+.5*cos(tex.y*6.28);
+    c+=vec3(.81,.91,1.)*(light*(.16+.25*glass)+(.034+.078*glass)*strength);
   }else if(col.a>1.5){
     c*=texture2D(atlas,tex).rgb;
   }else if(col.a>.5){
     vec2 tile=fract(tex);
     float grain=texture2D(atlas,vec2(tile.x*.49+.005,tile.y*.49+.505)).r;
     float seam=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
-    c*=.69+.63*grain-.13*(1.-smoothstep(.0,.003,seam))*max(0.,1.-dist*.45);
+    c*=.73+.53*grain-.13*(1.-smoothstep(.0,.003,seam))*max(0.,1.-dist*.45);
   }
   if(ghost>.5){c=vec3(.40,.90,1.)*.7+.3*c;a=.20;}
   gl_FragColor=vec4(mix(c,vec3(.60,.67,.77),smoothstep(2.5,16.,dist)*.48),a);
@@ -58,6 +113,18 @@ class Mesh{
       const p=points[i], k=light*(p[3]??1)
       this.buf.push(p[0],p[1],p[2],r*k,g*k,h*k,type,...uv[i])
     }
+  }
+  // Normal X and Z fit in unused UV slots on painted and glass faces.
+  enamel(a,b,c,d,color,shade,glass=false){
+    const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2]
+    const ex=d[0]-a[0],ey=d[1]-a[1],ez=d[2]-a[2]
+    const nx=dy*ez-dz*ey,ny=dz*ex-dx*ez,nz=dx*ey-dy*ex
+    const len=Math.hypot(nx,ny,nz)||1
+    const norm=[nx*(ny<0?-1:1)/len,nz*(ny<0?-1:1)/len]
+    this.quad(a,b,c,d,color,shade,glass?9:4,[norm,norm,norm,norm])
+  }
+  panel(x,y,z,w,h,col,kind){
+    this.quad([x,y,z-w*.5],[x,y,z+w*.5],[x,y+h,z+w*.5],[x,y+h,z-w*.5],col,1,kind)
   }
   box(x,y,z,w,h,l,color){
     const a=x-w/2,b=x+w/2,c=z-l/2,d=z+l/2,e=y+h
@@ -113,7 +180,15 @@ function makeAtlas(gl){
 }
 const lateral=(p,d,y=0,a=1)=>[p.x-sin(p.yaw)*d,y,p.z+cos(p.yaw)*d,a]
 function road(t){
-  const m=new Mesh(), line=new Mesh(), gate=new Mesh(), w=t.width/2, points=t.points
+  const m=new Mesh(), line=new Mesh(), gate=new Mesh(), w=t.width/2
+  // Share one quad along each straight piece of rail. Keep all changes in
+  // curvature and colour. A chord deviates by at most about 0.7 mm on a bend.
+  const points=[]
+  for(let j=0;j<t.points.length;j++){
+    const p=t.points[j],prev=points[points.length-1],next=t.points[(j+1)%t.points.length]
+    if(!prev||p.k!==prev.k||p.k!==next.k||Math.floor(p.s/.20)!==Math.floor(prev.s/.20)||
+       (p.s-prev.s)**2*Math.abs(p.k)>.0056)points.push(p)
+  }
   const {minX,maxX,minZ,maxZ}=t.bounds
   const X=(minX+maxX)/2,Z=(minZ+maxZ)/2
   const W=maxX-minX+2,H=maxZ-minZ+2
@@ -135,7 +210,8 @@ function road(t){
       const edge=w*side
       ribbon(0,edge*.85,0,0,0x484d55,1.09,.99,1)
       ribbon(edge*.85,edge,0,0,0x484d55,.99,.63,1)
-      ribbon(edge-side*.016,edge-side*.012,.0006,.0006,0xcaced3)
+      ribbon(edge-side*.027,edge,0,.0035,0x6d7176,.86,.5)
+      ribbon(edge-side*.016,edge-side*.012,.0017,.0022,0xcaced3)
       const red=Math.floor(p.s/.20)%2===0, rail=red?0xed3740:0xe2e5ed
       ribbon(edge,edge,-.003,.024,rail,.50,.83)
       ribbon(edge,edge+side*.003,.024,.027,rail,.93,1.12)
@@ -143,7 +219,7 @@ function road(t){
       ribbon(edge+side*.034,edge+side*.034,.027,-.004,rail,.67,.55)
       if(!p.k || Math.abs(1/p.k)>w+.10)
         ribbon(edge+side*.034,edge+side*.084,-.0036,-.0036,0x5e6671,.48,1,1)
-      if(i%6===1){
+      if(Math.floor(p.s/.20)!==Math.floor(q.s/.20)){
         const [x,y,z]=lateral(p,edge+side*.019,.0271)
         m.dot(x,y,z,.0075,0x404653)
       }
@@ -171,6 +247,18 @@ function road(t){
     gate.label([x,.301,.109*f],[x,.301,-.109*f],[x,.246,-.109*f],[x,.246,.109*f],0,0,512,125)
     for(let i=0;i<2;i++)for(let j=0;j<2*Math.floor(w/.011);j++)
       if((i+j)%2)gate.box(x,.227+i*.009,-w+(j+.5)*.011,.0004,.009,.011,0xffffff)
+  }
+  // LEDs face both sides of the timing gantry. The top repeaters are
+  // visible to a driver standing alongside the straight.
+  for(let i=0;i<3;i++){
+    const z=(i-1)*.064
+    const uv=Array(4).fill([i+1,0])
+    gate.box(sx,.302,z,.035,.006,.049,0x161b24)
+    gate.quad([sx-.014,.3082,z-.019],[sx+.014,.3082,z-.019],[sx+.014,.3082,z+.019],[sx-.014,.3082,z+.019],0xffffff,1,13,uv)
+    for(const f of [-1,1]){
+      const x=sx+.0203*f
+      gate.quad([x,.251,z-.019],[x,.251,z+.019],[x,.260,z+.019],[x,.260,z-.019],0xffffff,1,13,uv)
+    }
   }
   // Club hall: coloured wall panels, windows, banners, lighting and tyre stacks.
   for(let i=0;i<4;i++){
@@ -213,10 +301,69 @@ function road(t){
   }
   return [m,line,gate]
 }
+// Intersect the longitudinal slices of the body with each wheel arch. This
+// leaves clearance to see the side of a steered tyre through the fender.
+function wheelArch(m,a,b,side,base,paint){
+  const x0=a[3][0],x1=b[3][0],centre=(x0+x1>0?1:-1)*base*.5
+  const arc=.015
+  const cut=[x0]
+  for(let i=0;i<=10;i++){
+    const t=centre-arc*cos(i*PI/10)
+    if(t>x0&&t<x1)cut.push(t)
+  }
+  cut.push(x1)
+  function section(x,inArch){
+    const t=(x-x0)/(x1-x0),z=a[3][2]+(b[3][2]-a[3][2])*t
+    const top=a[3][1]+(b[3][1]-a[3][1])*t
+    const bottom=inArch?.0125+Math.sqrt(max(0,arc*arc-(x-centre)**2)):.006
+    return [[x,bottom,z,.54],[x,min(top,bottom+.0016),z+side*.0006,.87],[x,top,z,1.05]]
+  }
+  for(let i=1;i<cut.length;i++){
+    const hole=Math.abs((cut[i]+cut[i-1])*.5-centre)<arc
+    const v=section(cut[i-1],hole),w=section(cut[i],hole)
+    m.quad(v[0],w[0],w[1],v[1],0x191d23)
+    m.enamel(v[1],w[1],w[2],v[2],paint,.88)
+    if(hole){
+      m.quad(v[0],w[0],[w[0][0],w[0][1],side*.026],[v[0][0],v[0][1],side*.026],0x171a23)
+    }else{
+      m.quad(v[0],w[0],[w[0][0],.006,0],[v[0][0],.006,0],0x151920)
+    }
+  }
+}
+
+// One draw call per chassis. Material tags 5–8 index the four contact patches.
+function wheels(m,spec,white){
+  const n=20,R=spec.radius,metal=white?0xe5edf5:0x9199a8
+  for(let w=0;w<4;w++){
+    const side=w%2?1:-1,x=(w<2?1:-1)*spec.wheelbase/2,z=side*spec.track/2
+    const uv=Array(4).fill([x,z])
+    const at=(i,r,d)=>[x+r*sin(i*2*PI/n),.0125+r*cos(i*2*PI/n),z+side*d]
+    for(let i=0;i<n;i++){
+      const band=(a,b,c,d,color)=>m.quad(at(i,a,b),at(i+1,a,b),at(i+1,c,d),at(i,c,d),color,1,w+5,uv)
+      band(R,-.005,R,.005,i%2?0x161922:0x191c23)
+      band(R,.005,R-.0009,.0057,0x262933)
+      band(R-.0009,.0057,.009,.0057,i===2?0xd2b74c:0x12161d)
+      band(.009,.0057,.008,.0057,metal)
+      band(.008,.0057,.002,.0057,i%4===0?metal:0x22242d)
+      band(.002,.0057,0,.006,0x8e969e)
+      band(R,-.005,0,-.005,0x1e2129)
+    }
+  }
+}
+
+function lightPool(){
+  const m=new Mesh()
+  for(const side of [-1,1]){
+    const z=.025*side,h=.00055
+    m.quad([.056,h,z-.035],[.056,h,z+.035],[.30,h,z+.085],[.30,h,z-.085],0xb8dcff,1,-2)
+    m.quad([-.057,h,z-.024],[-.057,h,z+.024],[-.147,h,z+.042],[-.147,h,z-.042],0xff2f16,1,-3)
+  }
+  return m
+}
 export function body(c,index){
   const m=new Mesh(),paint=parseInt(c.color.slice(1),16), blue=c.model==='wltoys'
   const scale=specs[c.model].length/.168
-  const glass=0x172436,trim=0x10131a
+  const glass=0x122031,trim=0x10131a
   // Longitudinal cross sections of the shell in mm. Belt line, roof and glass.
   const rings=[
     [-82,32,25,28,29],[-73,39,31,34,34],[-54,40,32,55,29],[-45,39,32,57,28],
@@ -228,13 +375,14 @@ export function body(c,index){
     }
     for(let i=0;i<rings.length-1;i++){
       const a=slice(rings[i]),b=slice(rings[i+1])
-      for(let j=0;j<5;j++){
+      wheelArch(m,a,b,side,specs[c.model].wheelbase,paint)
+      for(let j=3;j<5;j++){
         const window=j===3&&i>=1&&i<=5
         const front=j===4&&(i===1||i===5)
         const shade=[.38,.68,.84,.95,1.07][j]
         const tint=window||front?glass:j<2?trim:paint
         const edge=window||front ? 1.67 : 1.06
-        m.quad([...a[j],.84],[...b[j],.89],[...b[j+1],edge],[...a[j+1],edge],tint,shade)
+        m.enamel([...a[j],.84],[...b[j],.89],[...b[j+1],edge],[...a[j+1],edge],tint,shade,window||front)
       }
       if(i===0||i===rings.length-2){
         const v=i===0?a:b
@@ -243,8 +391,11 @@ export function body(c,index){
     }
     const box=(x,y,z,w,h,l,col)=>m.box(x*.001*scale,y*.001,z*.001*side,w*.001,h*.001,l*.001,col)
     box(-82.4,18,22,2,11,17,0x151822);box(-83.5,20,22,1,8,16,0x930f20)
-    box(-84,24,22,1,3,15,0xff2e38);box(-84,21,20,1,1.5,10,0xffca9d)
+    m.panel(-.0842*scale,.021,.022*side,.015,.006,0xff2838,10)
+    m.panel(-.0843*scale,.019,.020*side,.011,.0024,0xffca9d,11)
+    m.panel(.08325*scale,.018,.024*side,.014,.004,0xe6f6ff,12)
     box(-82.7,10,26,1,2,9,0xff5647)
+    m.panel(-.068*scale,.054,.009*side,.018,.0022,0xff3430,10)
     box(-81,5,29,5,3,9,trim)
     box(-79,13,33,6,15,2,trim)
     box(-76,13,34,2,15,1,0xf33936)
@@ -259,7 +410,8 @@ export function body(c,index){
     box(-16,32,34,5,22,2,trim)
     box(-77,6,20,14,5,6,0x4c525a)
     const decal=(x,y,z)=>vertex(x,y,z*side)
-    m.quad(decal(-50,28,40.2),decal(15,12,40.2),decal(-17,12,40.2),decal(-58,26,40.2),trim)
+    m.quad(decal(-35,29,39.8),decal(26,12,40.1),decal(3,12,40.1),decal(-34,23,39.8),trim)
+    m.quad(decal(-34,18,39.9),decal(6,10,40.1),decal(-9,10,40.1),decal(-34,16,39.9),0xe6eaf2)
     m.quad(decal(37,35,18),decal(72,30,11),decal(63,33,6),decal(37,35,9),trim)
     m.quad(vertex(-60,47,side*30),vertex(-61,46,side*30),vertex(-61,46,0),vertex(-60,47,0),0x364359)
   }
@@ -275,21 +427,14 @@ export function body(c,index){
   if(blue)m.box(-.006,.058,0,.014,.003,.023,0x101f37)
   const region=index?[257+84*((index-1)%3),385+64*Math.floor((index-1)/3),82,62]:[257,257,126,126]
   m.label(vertex(-13,58.6,-13),vertex(-13,58.6,13),vertex(-39,58.6,13),vertex(-39,58.6,-13),...region)
+  for(const side of [-1,1]){
+    const z=.0403*side
+    m.label([-.005*side,.029,z],[.013*side,.029,z],[.013*side,.012,z],[-.005*side,.012,z],...region)
+  }
   const shell=new Mesh(),chassis=new Mesh()
   shell.buf=m.buf
   m.buf=[]
-  for(const side of [-1,1]){
-    for(const end of [-1,1]){
-      const x=end*specs[c.model].wheelbase/2
-      function circle(t,r,z){return [x+r*sin(t*PI/8),.013+r*cos(t*PI/8),z*side]}
-      for(let i=0;i<16;i++){
-        const a=circle(i,.013,.042),b=circle(i+1,.013,.042)
-        m.quad(a,b,circle(i+1,.013,.031),circle(i,.013,.031),trim)
-        m.quad(a,b,circle(i+1,.009,.042),circle(i,.009,.042),0x17191f)
-        m.quad(circle(i,.009,.042),circle(i+1,.009,.042),circle(0,0,.042),circle(0,0,.042),i%2?0x181e23:blue?0xefefef:0x505360)
-      }
-    }
-  }
+  wheels(m,specs[c.model],blue)
   chassis.box(0,.004,0,.147,.005,.058,0x181d25)
   chassis.box(.011,.009,-.016,.077,.014,.022,0x262931)
   chassis.box(.011,.023,-.016,.055,.001,.018,paint)
@@ -324,7 +469,7 @@ export function createRenderer(canvas){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
   makeAtlas(gl)
-  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
+  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] lamps signalState lift'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
   const attrs=['p','tint','uv'].map(s=>gl.getAttribLocation(program,s))
   attrs.forEach(i=>gl.enableVertexAttribArray(i))
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL)
@@ -333,7 +478,26 @@ export function createRenderer(canvas){
   const raceBuffers=[]
   let stage,guide,gate,shade,models,track,yaw,oldCam,marker
   const pilotView=new PilotView()
-  let radio,people
+  const effects=createEffects(gl,program,attrs)
+  const sceneView={eye:[0,0,0],forward:[0,0,0],up:[0,0,0],right:[0,0,0],lens:[0,0],overview:0,buffer:null}
+  let hallSet,hallMov,hallCeiling
+  let radio=[],people=[]
+  const pilotMeshes=[]
+  const spin=new Float32Array(16),stroke=new Float32Array(4)
+  const ledPool=bake(lightPool(),true)
+  function lights(car){
+    const active=car.empty||car.inPit||car.shell?0:1
+    gl.uniform4f(u.lamps,car.braking||0,car.reverse?1:0,active,0)
+  }
+  function poseWheels(car){
+    for(let i=0;i<4;i++){
+      const w=car.wheels[i]
+      spin[i*4]=sin(w.spin);spin[i*4+1]=cos(w.spin)
+      spin[i*4+2]=sin(w.angle);spin[i*4+3]=cos(w.angle)
+      stroke[i]=w.travel
+    }
+    gl.uniform4fv(u['axle[0]'],spin);gl.uniform4fv(u.travel,stroke)
+  }
   function bake(m,persistent=false){
     const b=gl.createBuffer()
     if(!persistent)raceBuffers.push(b)
@@ -348,6 +512,7 @@ export function createRenderer(canvas){
     gl.uniform3f(u.X,c*p,q,s*p)
     gl.uniform3f(u.Y,i,j,k)
     gl.uniform3f(u.Z,c*q*t-s*r,-p*t,s*q*t+c*r)
+    sceneView.buffer=m.b
     gl.bindBuffer(gl.ARRAY_BUFFER,m.b)
     gl.vertexAttribPointer(attrs[0],3,gl.FLOAT,false,36,0)
     gl.vertexAttribPointer(attrs[1],4,gl.FLOAT,false,36,12)
@@ -358,14 +523,15 @@ export function createRenderer(canvas){
     raceBuffers.forEach(b=>gl.deleteBuffer(b));raceBuffers.length=0
     track=race.track
     ;[stage,guide,gate]=road(track).map(m=>bake(m))
+    hallSet=bake(clubHall(Mesh,track))
+    hallCeiling=bake(clubCeiling(Mesh,track))
+    hallMov=movingHall(Mesh,track).map(p=>({...p,mesh:bake(p.mesh)}))
+    effects.reset()
     shade=bake(shadow())
     models=race.cars.map((c,i)=>{
       const {shell,chassis}=body(c.config,i)
       return {shell:bake(shell),chassis:bake(chassis)}
     })
-    // Only the rigid scene and car shells depend on the race.
-    radio??=transmitter(Mesh).map(m=>bake(m,true))
-    people??=[bake(neighbour(Mesh,-1),true),bake(neighbour(Mesh,1),true)]
     const ring=new Mesh()
     for(let i=0;i<28;i++){
       const v=(a,r)=>[cos(a*PI/14)*r,0,sin(a*PI/14)*r]
@@ -375,7 +541,7 @@ export function createRenderer(canvas){
     marker=bake(ring)
     oldCam=-1
   }
-  function hands(aspect,input){
+  function hands(aspect,input,t){
     // 3D arms have their own focal length, so looking across the hall never scales the radio.
     gl.clear(gl.DEPTH_BUFFER_BIT)
     gl.uniform1f(u.overview,0)
@@ -385,15 +551,15 @@ export function createRenderer(canvas){
     const lens=Math.min(2.24,aspect*2.9)
     gl.uniform2f(u.lens,lens/aspect,lens)
     const steer=input.steer||0,gas=input.throttle||0
-    const x=.027,y=-(.298+pilotView.lean*.104)/lens,z=-.53
-    const turnIn=.24,tilt=.25
+    const x=.027+.0018*sin(t*1.5),y=-(.298+pilotView.lean*.104)/lens+.002*cos(t*1.5),z=-.53
+    const turnIn=.24+.01*sin(t*1.4),tilt=.25+.01*cos(t*1.5)
     gl.uniform2f(u.sticks,-steer*.63,gas*.009)
     draw(radio[0],x,y,z,turnIn,0,tilt)
     draw(radio[1],x,y,z,turnIn,0,tilt,0,Math.round(9*Math.abs(gas))*36)
   }
-  function render(race,index,cam,showLine,dt,ghost,input={},crowd=true){
+  function render(race,index,cam,showLine,dt,ghost,input={},crowd=true,countdown=0,low=false){
     const c=race.cars[index],aspect=canvas.width/canvas.height
-    if(cam===1&&(c.flipped||c.y>.035||c.offTrack))cam=0
+    if(cam===1&&(c.flipped||c.y>0||c.offTrack))cam=0
     const switched=cam!==oldCam
     if(cam!==oldCam||c.repair>0)yaw=c.yaw
     oldCam=cam
@@ -401,7 +567,9 @@ export function createRenderer(canvas){
     yaw+=Math.atan2(sin(angle),cos(angle))*(cam===1?1:1-Math.exp(-dt*16))
     let heading=yaw, tilt=-.52,fov=.56,back=.36,height=.265
     let x=c.x,z=c.z
-    if(cam===1){tilt=-.095;back=-.013;height=.047;fov=.70}
+    if(cam===1){
+      tilt=-.095+c.pitch*.48;back=-.013;height=.047+c.heave;fov=.70
+    }
     if(cam===2||cam===3){
       const {minX,maxX,minZ,maxZ}=track.bounds
       const w=maxX-minX,d=maxZ-minZ
@@ -416,26 +584,58 @@ export function createRenderer(canvas){
       fov+=min(.09,c.speed*.02)
     }
     if(cam===4){
+      // Reuse the same two batches throughout a session. In fast mode use
+      // fewer triangles on small rounded parts without losing articulation.
+      if(!pilotMeshes[+low])pilotMeshes[+low]={
+        radio:transmitter(Mesh,low).map(m=>bake(m,true)),
+        people:[bake(neighbour(Mesh,-1,low),true),bake(neighbour(Mesh,1,low),true)]
+      }
+      radio=pilotMeshes[+low].radio;people=pilotMeshes[+low].people
       pilotView.update(race,c,aspect,crowd,dt,switched)
       x=pilotView.x;z=pilotView.z;height=pilotView.y;back=0
       heading=pilotView.heading;tilt=pilotView.tilt;fov=pilotView.fov
     }
     const co=cos(heading),si=sin(heading),cp=cos(tilt),sp=sin(tilt)
-    gl.uniform1f(u.overview,cam>=2?1:0)
-    gl.uniform3f(u.eye,x-co*back,height,z-si*back)
-    gl.uniform3f(u.forward,co*cp,sp,si*cp)
-    gl.uniform3f(u.right,-si,0,co);gl.uniform3f(u.up,-sp*co,cp,-sp*si)
     if(aspect<1&&cam<2)fov/=Math.sqrt(aspect)
-    gl.uniform2f(u.lens,1/(fov*aspect),1/fov)
+    const bank=cam===1?c.roll*.43:0,ca=cos(bank),sa=sin(bank)
+    const {eye,forward,right,up,lens}=sceneView
+    sceneView.overview=cam>=2?1:0
+    eye[0]=x-co*back;eye[1]=height;eye[2]=z-si*back
+    forward[0]=co*cp;forward[1]=sp;forward[2]=si*cp
+    right[0]=-si*ca+sp*co*sa;right[1]=-cp*sa;right[2]=co*ca+sp*si*sa
+    up[0]=-sp*co*ca-si*sa;up[1]=cp*ca;up[2]=-sp*si*ca+co*sa
+    lens[0]=1/(fov*aspect);lens[1]=1/fov
+    gl.uniform1f(u.overview,sceneView.overview)
+    gl.uniform3f(u.eye,...eye);gl.uniform3f(u.forward,...forward)
+    gl.uniform3f(u.right,...right);gl.uniform3f(u.up,...up)
+    gl.uniform2f(u.lens,...lens)
     gl.viewport(0,0,canvas.width,canvas.height)
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT)
     draw(stage)
+    if(!low){
+      draw(hallSet)
+      if(cam<2||cam===4)draw(hallCeiling)
+      for(const prop of hallMov)draw(prop.mesh,...prop.pose(race.time))
+    }
     if(showLine)draw(guide)
+    const lapBlink=c.laps.length&&race.time-c.lapStart<.45
+    if(countdown>0)gl.uniform2f(u.signalState,4-Math.ceil(countdown),0)
+    else gl.uniform2f(u.signalState,race.time<1||lapBlink?3:0,lapBlink?2:1)
     const delta=c.x-track.points[0].x
     // Keep the bridge out of the chase camera as the driver passes underneath.
     if(cam!==0||Math.abs(delta)>.43||Math.abs(c.z)>.45)draw(gate)
     gl.enable(gl.BLEND);gl.depthMask(false)
-    for(const car of race.cars)draw(shade,car.x,.0015,car.z,car.yaw)
+    for(const car of race.cars){
+      gl.uniform1f(u.lift,min(1,car.y*6))
+      draw(shade,car.x,.0015,car.z,car.yaw)
+      if(car.shell){
+        gl.uniform1f(u.lift,min(1,car.shell.y*6))
+        draw(shade,car.shell.x,.0014,car.shell.z,car.shell.yaw)
+      }else if(!low&&!car.offTrack&&!car.flipped&&car.y<.01&&!car.inPit){
+        lights(car)
+        draw(ledPool,car.x,0,car.z,car.yaw)
+      }
+    }
     if(ghost){
       gl.uniform1f(u.ghost,1)
       draw(models[index].shell,ghost.x,ghost.y,ghost.z,ghost.yaw,ghost.pitch,ghost.roll,.029)
@@ -445,20 +645,23 @@ export function createRenderer(canvas){
     if(cam>=2&&(cam!==4||showLine))draw(marker,c.x,.004,c.z,c.yaw)
     for(let i=0;i<race.cars.length;i++){
       const b=race.cars[i]
+      lights(b)
       if(i!==index||cam!==1){
-        draw(models[i].chassis,b.x,b.y,b.z,b.yaw,b.pitch,b.roll,b.shell?.015:.029)
+        poseWheels(b)
+        draw(models[i].chassis,b.x,b.y+b.heave,b.z,b.yaw,b.pitch,b.roll,b.shell?.015:.029)
       }
       if(b.shell||i!==index||cam!==1){
         const s=b.shell||b
-        draw(models[i].shell,s.x,s.y,s.z,s.yaw,s.pitch,s.roll,.029)
+        draw(models[i].shell,s.x,s.y+(s.heave||0),s.z,s.yaw,s.pitch,s.roll,.029)
       }
     }
+    if(!low)effects.render(race,dt,cam,sceneView)
     if(cam===4){
       for(let i=0;i<pilotView.people.length;i++){
         const p=pilotView.people[i]
         draw(people[i%2],p.x,0,p.z,p.yaw,p.pitch)
       }
-      hands(aspect,input)
+      hands(aspect,input,race.time-countdown)
     }
   }
   return {setup,render}

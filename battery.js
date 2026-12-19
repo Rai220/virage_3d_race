@@ -62,7 +62,11 @@ export function stepBattery(c, input, dt) {
 
   // DC motor back EMF opposes the PWM voltage. Solve for pack current and
   // instantaneous IR drop together. No regenerative braking in this ESC model.
-  const emf = Math.sign(gas) * (c.u || 0) / (ratedSpeed(cfg) * (1 - .22 * (c.damage || 0)))
+  // The driven carrier turns at the mean wheel speed, even during a
+  // one-wheel spin. Use the previous contact solve to avoid a feedback loop.
+  const k = cfg.drive === 'rwd' ? 2 : 0
+  const shaft = c.wheels ? .5 * (c.wheels[k].treadSpeed + c.wheels[k+1].treadSpeed) : (c.u || 0)
+  const emf = Math.sign(gas) * shaft / (ratedSpeed(cfg) * (1 - .22 * (c.damage || 0)))
   const ref = 4 * p.cells
   const sag = 1 + .55 * Math.max(0, 1 - c.soc / .25)
   const resistance = p.r0 * sag

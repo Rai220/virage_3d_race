@@ -105,3 +105,13 @@ for (const [model, pack] of Object.entries(packs)) {
     assert.ok(!c.inPit && !c.empty && c.soc > .999)
   })
 }
+
+test('wheelspin changes motor current even at equal chassis velocity',()=>{
+  const bus=()=>createRace(getTrack('virage'),[{model:'wltoys',drive:'rwd'}]).cars[0]
+  const still=bus(), spinning=bus(), coasting=bus()
+  spinning.wheels[2].treadSpeed=spinning.wheels[3].treadSpeed=3
+  coasting.wheels[0].treadSpeed=coasting.wheels[1].treadSpeed=3
+  for(const c of [still,spinning,coasting])stepBattery(c,gas,dt)
+  assert.ok(spinning.current < still.current)
+  assert.equal(coasting.current,still.current)
+})
