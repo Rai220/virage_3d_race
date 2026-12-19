@@ -10,7 +10,7 @@ const content={
   'assets/v.svg':data('assets/v.svg','image/svg+xml')
 }
 let html=read('index.html')
-  .replace(/<link rel="preload".*?>/g,'')
+  .replace(/<link rel="(?:module)?preload".*?>/g,'')
   .replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,file)=>'<style>'+read(file)+'</style>')
   .replace('src="assets/ldrc.webp"','')
 const images={ldrc:data('assets/ldrc.webp','image/webp'),wltoys:data('assets/wltoys.webp','image/webp')}

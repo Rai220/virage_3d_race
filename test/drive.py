@@ -34,8 +34,7 @@ def test(page, url):
         content_type="text/javascript", body=(ROOT/'main.js').read_text() + PILOT))
     page.goto(url)
     page.click('[data-mode="solo"]')
-    for _ in range(1):
-        page.click('[data-step="laps"][data-inc="-1"]')
+    page.click('[data-step="laps"][data-inc="-1"]')
     page.click('#start')
     page.evaluate('window.drive=true')
     page.wait_for_selector('#standings', timeout=41000)
