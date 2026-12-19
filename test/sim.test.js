@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRace, recover, specs, stepRace } from '../sim.js'
+import { createRace, pit, recover, specs, stepRace } from '../sim.js'
 import { tracks, getTrack } from '../tracks.js'
 
 // A flat dyno lane, with enough run-up for the 30 km/h car.
@@ -51,7 +51,7 @@ test('servo rate, driven axles, tire grip, differential and power changes affect
   assert.ok(c.speed <= .6 * specs.wltoys.mu * 9.81 / 120 + 1e-6)
 })
 
-test('minor rail contact bounces, hard contact launches and damages, marshal preserves progress', () => {
+test('minor rail contact bounces, major impact launches and the marshal does not repair a car', () => {
   for (const speed of [1.5, 2.5, 5]) {
     const race = createRace(straight, [{ model: 'wltoys' }])
     const [c] = race.cars
@@ -69,15 +69,90 @@ test('minor rail contact bounces, hard contact launches and damages, marshal pre
     stepRace(race, [], .8)
     assert.ok(c.flipped && c.y === 0)
     assert.equal(c.broken, speed === 5)
-    const elapsed = race.time
+    const elapsed = race.time, damage = c.damage, shell = c.shell
+    assert.ok(shell && shell.stopped && shell.y === 0)
     recover(race, c)
     near(c.progress, progress)
     near(race.time, elapsed)
-    near(c.speed + c.y + c.roll + c.pitch + c.damage, 0)
-    assert.ok(!c.broken && !c.offTrack && !c.flipped && c.repair > 0)
+    near(c.speed + c.y + c.roll + c.pitch, 0)
+    near(c.damage, damage)
+    assert.equal(c.shell, shell)
+    assert.equal(c.broken, speed === 5)
+    assert.ok(!c.offTrack && !c.flipped && c.repair > 0)
     stepRace(race, [{ throttle: 1 }], .25)
     near(c.progress, progress)
   }
+})
+
+test('at a matched entry speed LDRC slides on both axles and can trip when grip returns', () => {
+  function corner(model, speed) {
+    const race = createRace({ ...straight, width: 10 }, [{ model }])
+    const [c] = race.cars
+    c.vx = c.speed = c.u = speed
+    stepRace(race, [{ throttle: speed / specs[model].maxSpeed, steer: .7 }], .4)
+    const skid = Math.min(c.frontSkid, c.rearSkid)
+    const lateral = Math.abs(c.vz * Math.cos(c.yaw) - c.vx * Math.sin(c.yaw))
+    stepRace(race, [], .35)
+    return { skid, lateral, flipped: c.flipped }
+  }
+  const rigid = corner('ldrc', 10 / 3.6), sprung = corner('wltoys', 10 / 3.6)
+  assert.ok(rigid.skid > .5 && rigid.lateral > 2 * sprung.lateral)
+  assert.ok(rigid.flipped && !sprung.flipped)
+  assert.ok(!corner('ldrc', 1.2).flipped)
+})
+
+function hit(race, speed) {
+  const [c] = race.cars
+  c.yaw = Math.PI / 2
+  c.vz = speed
+  c.z = .415
+  stepRace(race, [], .7)
+}
+
+test('progressive rail impacts knock off the shell, strip gears, then disable the servo until service', () => {
+  const race = createRace(straight, [{ model: 'ldrc' }])
+  const [c] = race.cars
+  assert.equal(pit(race, c), false)
+  assert.ok(!c.repair && !c.resets)
+  for (let i = 1; i <= 3; i++) {
+    hit(race, 2)
+    assert.ok(c.shell && c.shell.stopped)
+    assert.equal(c.gearBroken, i >= 2)
+    assert.equal(c.broken, i === 3)
+    stepRace(race, [{ reset: true }], .75)
+  }
+  const progress = c.progress, elapsed = race.time
+  stepRace(race, [{ throttle: 1, steer: 1 }], 1)
+  near(c.progress, progress)
+  near(c.speed, 0)
+  stepRace(race, [{ pit: true }], 10)
+  assert.ok(c.inPit && c.broken && c.repair > 5)
+  stepRace(race, [{ pit: true }], 6.1)
+  near(race.time - elapsed, 17.1)
+  near(c.progress, progress)
+  assert.ok(!c.shell && !c.gearBroken && !c.broken && !c.inPit && !c.damage)
+  assert.ok(c.soc > .999 && !c.empty)
+  stepRace(race, [{ throttle: 1 }], .5)
+  assert.ok(c.speed > 1)
+})
+
+test('stripped gears still allow a slow staggered finish and a pit stop can replace a depleted battery', () => {
+  const race = createRace(straight, [{ model: 'ldrc' }], 1)
+  const [c] = race.cars
+  hit(race, 2.5)
+  recover(race, c)
+  assert.ok(c.gearBroken && !c.broken)
+  c.progress = straight.length - 1
+  let peak = 0
+  for (let i = 0; i < 120 * 6 && !c.finished; i++) {
+    stepRace(race, [{ throttle: 1 }])
+    peak = Math.max(peak, c.speed)
+  }
+  assert.ok(c.finished && peak > .2 && peak < .9)
+  const fresh = createRace(straight, [{ model: 'wltoys', charge: .2 }])
+  assert.ok(pit(fresh, fresh.cars[0]))
+  stepRace(fresh, [], 9.1)
+  assert.ok(fresh.cars[0].soc > .999)
 })
 
 test('impulse transfers momentum to a parked car', () => {

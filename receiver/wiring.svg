@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="760" viewBox="0 0 1240 760" role="img" aria-labelledby="title desc" lang="ru">
+  <title id="title">Вираж. Подключение двух каналов PWM к одной из плат ESP32</title>
+  <desc id="desc">Приёмник питается отдельно. Земля общая. CH1 на вход 1 буфера SN74LVC2G17, выход 6 на GPIO4 у S3 либо GPIO25 у ESP32. CH2 на вход 3, выход 4 на GPIO5 либо GPIO26. Питание вывода 5 от 3V3 платы, вывод 2 на землю. Между ними конденсатор 100 нФ. Входы подтянуты к земле отдельными резисторами 10 кОм.</desc>
+  <style>
+    text{font-family:Arial,'DejaVu Sans',sans-serif;font-size:19px;fill:#172639}
+    .title{font-size:32px;font-weight:bold}
+    .head{font-size:23px;font-weight:bold}
+    .small{font-size:17px}
+    .bold{font-weight:bold}
+    .muted{fill:#46596e}
+    .panel{fill:#fff;stroke:#acbccc;stroke-width:2}
+    .gnd,.ch1,.ch2,.vcc{fill:none;stroke-width:4;stroke-linejoin:round;stroke-linecap:round}
+    .gnd{stroke:#46596e}
+    .ch1{stroke:#0071b8}
+    .ch2{stroke:#008468}
+    .vcc{stroke:#c43925}
+    .blue{fill:#0067aa}
+    .green{fill:#007458}
+    .red{fill:#b02b1b}
+    .pin{fill:#e9eff5;stroke:#afbfce;stroke-width:1.5}
+  </style>
+  <defs>
+    <g id="ground" class="gnd"><path d="M0 0v9 M-15 9h30 M-9 16H9 M-3 23h6" stroke-width="3"/></g>
+    <g id="resistor"><rect x="-8" y="0" width="16" height="40" class="panel" style="stroke:#46596e;stroke-width:3"/></g>
+  </defs>
+  <rect width="1240" height="760" rx="16" fill="#f6f8fb"/>
+  <path d="M0 0H1240V95H0Z" fill="#122032"/>
+  <path d="M45 66l16-38h14L59 66Zm24 0 16-38h14L83 66Z" fill="#ffca28"/>
+  <text x="116" y="58" class="title" style="fill:#fff">ВИРАЖ</text>
+  <text x="306" y="58" class="title" style="fill:#fff">От приёмника PWM к USB</text>
+  <text x="1194" y="54" text-anchor="end" class="bold" style="fill:#ffda65">Два канала · одна плата</text>
+
+  <!-- The positive supply of the receiver ends at the receiver. -->
+  <text x="47" y="137" class="bold">Отдельное питание</text>
+  <text x="47" y="162" class="small muted">по паспорту приёмника</text>
+  <path class="vcc" d="M153 177v33"/>
+  <path d="M145 195l8 15 8-15Z" fill="#c43925"/>
+  <rect x="45" y="212" width="225" height="306" rx="16" class="panel"/>
+  <text x="157" y="249" text-anchor="middle" class="head">Приёмник</text>
+  <text x="68" y="302" class="bold blue">CH1 · руль</text>
+  <text x="239" y="302" class="bold blue">S</text>
+  <text x="68" y="431" class="bold green">CH2 · газ</text>
+  <text x="239" y="431" class="bold green">S</text>
+  <text x="68" y="355" class="small muted">Высокий уровень</text>
+  <text x="68" y="380" class="bold">3–5 В</text>
+  <text x="157" y="495" text-anchor="middle" class="bold muted">GND</text>
+
+  <!-- Functional diagram, pin numbers per TI DBV top view. -->
+  <rect x="508" y="212" width="246" height="306" rx="16" fill="#e6edf5" stroke="#889db2" stroke-width="2"/>
+  <text x="631" y="245" text-anchor="middle" class="bold red">5 · VCC</text>
+  <text x="631" y="354" text-anchor="middle" class="head">SN74LVC2G17</text>
+  <text x="631" y="379" text-anchor="middle" class="small muted">U1 · DBV · SOT-23-6</text>
+  <text x="631" y="495" text-anchor="middle" class="bold muted">2 · GND</text>
+  <g class="bold">
+    <text x="526" y="302" class="blue">1 · 1A</text>
+    <text x="735" y="302" text-anchor="end" class="blue">1Y · 6</text>
+    <text x="526" y="431" class="green">3 · 2A</text>
+    <text x="735" y="431" text-anchor="end" class="green">2Y · 4</text>
+  </g>
+  <path d="M615 276v38l32-19Z" class="ch1"/>
+  <path d="M615 405v38l32-19Z" class="ch2"/>
+
+  <!-- Board and signal routing. -->
+  <rect x="948" y="212" width="247" height="306" rx="16" class="panel"/>
+  <text x="1072" y="248" class="head" text-anchor="middle">ESP32</text>
+  <text x="971" y="302" class="bold blue">S3</text>
+  <text x="1171" y="302" class="bold blue" text-anchor="end">GPIO4</text>
+  <text x="971" y="330" class="small muted">Обычная</text>
+  <text x="1171" y="330" class="bold" text-anchor="end">GPIO25</text>
+  <path d="M970 364h203" stroke="#d7e0ea" stroke-width="2"/>
+  <text x="971" y="431" class="bold green">S3</text>
+  <text x="1171" y="431" class="bold green" text-anchor="end">GPIO5</text>
+  <text x="971" y="459" class="small muted">Обычная</text>
+  <text x="1171" y="459" class="bold" text-anchor="end">GPIO26</text>
+  <text x="1072" y="495" class="bold muted" text-anchor="middle">GND</text>
+  <text x="1072" y="137" class="bold" text-anchor="middle">Питание от USB</text>
+
+  <path class="ch1" d="M270 295H508M754 295H948"/>
+  <path class="ch2" d="M270 424H508M754 424H948"/>
+  <path d="M472 287l15 8-15 8ZM912 287l15 8-15 8Z" fill="#0071b8"/>
+  <path d="M472 416l15 8-15 8ZM912 416l15 8-15 8Z" fill="#008468"/>
+  <text x="851" y="279" class="bold blue" text-anchor="middle">3,3 В</text>
+  <text x="851" y="408" class="bold green" text-anchor="middle">3,3 В</text>
+
+  <!-- Bypass capacitor and two independent pull-downs. -->
+  <path class="vcc" d="M631 212V166H1072V212M789 166V197"/>
+  <circle cx="789" cy="166" r="6" fill="#c43925"/>
+  <text x="968" y="193" class="bold red">3V3</text>
+  <path class="gnd" d="M771 198h36M771 209h36M789 209v14"/>
+  <use href="#ground" x="789" y="219"/>
+  <text x="819" y="195" class="bold">C1</text>
+  <text x="819" y="221" class="small">0,1 мкФ</text>
+  <text x="631" y="147" class="bold red" text-anchor="middle">3,3 В от платы</text>
+
+  <path class="gnd" d="M327 295v21M327 356v16M327 424v28M327 492v78"/>
+  <use href="#resistor" x="327" y="316"/>
+  <use href="#resistor" x="327" y="452"/>
+  <use href="#ground" x="327" y="371"/>
+  <text x="353" y="335" class="bold">R1</text><text x="353" y="360">10 кОм</text>
+  <text x="353" y="470" class="bold">R2</text><text x="353" y="495">10 кОм</text>
+  <circle cx="327" cy="295" r="6" fill="#0071b8"/>
+  <circle cx="327" cy="424" r="6" fill="#008468"/>
+  <path class="gnd" d="M157 518v52H1072v-52M631 518v52"/>
+  <g fill="#46596e"><circle cx="327" cy="570" r="6"/><circle cx="631" cy="570" r="6"/></g>
+  <use href="#ground" x="631" y="570"/>
+  <text x="646" y="553" class="bold muted">Общая земля GND</text>
+
+  <rect x="45" y="622" width="1150" height="107" rx="12" fill="#fff2d1"/>
+  <path d="M83 646l-20 38h40Z" fill="#f8b000"/>
+  <text x="83" y="678" text-anchor="middle" class="head">!</text>
+  <text x="119" y="662" class="head">Не подавайте 5 В на GPIO. Плюсы источников оставьте раздельными.</text>
+  <text x="119" y="697">Все символы земли соединены. Номера у U1 обозначают выводы микросхемы.</text>
+</svg>

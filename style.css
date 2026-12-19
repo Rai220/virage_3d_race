@@ -246,3 +246,178 @@ td:first-child,th:first-child{text-align:left}
 #dash:before{content:"";position:absolute;top:-7vh;left:22%;right:22%;height:7vh;z-index:-1;clip-path:polygon(14% 0,86% 0,100% 100%,0 100%);border-radius:50% 50% 0 0;background:linear-gradient(102deg,transparent 25%,#181b25 25% 32%,transparent 32%),linear-gradient(-102deg,transparent 25%,#181b25 25% 32%,transparent 32%),linear-gradient(#ffffff45,#0002),var(--paint)}
 .splits{margin:12px auto}
 .splits :is(th,td){padding-inline:1px;font-size:clamp(11px,3.1vw,14px)}
+/* Receiver connection and engineering read-outs */
+.tools .usb,.content #connection{border:1px solid #ffca215e;color:var(--accent);background:#ffca2110;font-size:14px;min-height:40px}
+.usb.connected{color:#8ce5b8;border-color:#80d8ad66;background:#80d8ad12}
+#tune,#explore{padding-inline:17px;height:48px;font-size:14px;gap:9px}
+#tune span{margin-left:-5px}
+#explore{border-color:#ffffff38;background:#181c23ce;border-radius:10px}
+#explore i{color:var(--accent)}
+#explore:hover,.tools .usb:hover{background:#33312b;border-color:var(--accent)}
+#serialPanel{display:grid;gap:9px}
+#serialPanel a,.guideLink{color:#ffda64;text-decoration:none;font-size:14px}
+#serialPanel a:hover,.guideLink:hover{text-decoration:underline}
+#serialValue{font-size:14px;font-weight:600;white-space:pre-wrap;color:#92efbd;letter-spacing:.2px}
+#receiver{padding:14px 16px;background:#0e1118;border-radius:10px}
+#receiver summary{font-size:14px}
+#battery{position:absolute;bottom:var(--gap);left:var(--gap);display:grid;gap:5px;background:#0e131be6;border:1px solid #ffffff33;box-shadow:0 4px 14px #0002;border-radius:12px;padding:12px 16px;--charge:#6cd799}
+#battery.depleted{--charge:#ff705a}
+#battery>div:first-child{display:flex;align-items:center;gap:9px}
+#chargeBar{position:relative;display:block;width:30px;border:2px solid var(--charge);height:15px;border-radius:4px;padding:2px}
+#chargeBar b{display:block;background:var(--charge);width:100%;height:100%;border-radius:1px}
+#chargeBar:after{content:'';position:absolute;top:3px;right:-5px;width:2px;height:5px;background:var(--charge)}
+#volts{font:18px/1.15 Russo,sans-serif}
+#cells{color:#ccd6e6;font-weight:bold}
+#batteryData{color:#cbd3df;text-align:center;font-size:12px}
+#map{bottom:calc(var(--gap) + 86px)}
+.gameTools #pitButton{width:auto;gap:7px;padding:0 14px;color:var(--accent)}
+.pilot #telemetry{bottom:calc(var(--gap) + 100px);left:auto;right:var(--gap);transform:none}
+@media(min-width:921px) and (max-width:1240px){
+ .tools .usb{padding-inline:10px;font-size:0;gap:0}.tools .usb svg{width:20px;height:20px}
+ .tools .usb:after{content:'Пульт';font-size:14px;margin-left:6px}
+ #tune,#explore{font-size:13px;padding-inline:11px}
+ #tune span{display:none}
+}
+@media(max-width:1030px){
+ #tune{margin-left:3px}
+ .carNav{gap:7px}
+}
+@media(max-width:920px){
+ #tune,#explore{font-size:13px;height:42px;padding-inline:10px}
+ .hints{display:none}
+ .device{font-size:13px}
+}
+@media(max-width:660px){
+ .tools .usb{font-size:0;padding-inline:10px;gap:0;min-height:36px}.tools .usb svg{width:19px;height:19px}
+ .tools .usb:after{content:'Пульт';font-size:12px;margin-left:4px}
+ #tune span{display:none}
+ .carNav{gap:6px}.round{width:35px;height:36px}
+ #tune,#explore{font-size:12px;gap:5px;padding:0 8px;height:37px}
+ .dots{gap:4px}.dots button{width:12px}
+}
+@media(max-width:420px){
+ .brand{font-size:20px;gap:5px}.brand small{font-size:8px}.brand img{width:36px}
+ .tools button.icon{width:33px}.tools .icon svg{width:19px}
+ #tune,#explore{padding-inline:6px}
+ .carNav .dots{display:none}
+}
+@media(max-width:355px){
+ .tools .usb:after,.carNav #tune i{display:none}
+ #explore{font-size:11px}
+}
+@media(max-width:740px),(max-height:510px){
+ #battery{padding:8px 10px;gap:3px}
+ #volts{font-size:14px}#cells,#batteryData{font-size:10px}#chargeBar{width:21px;height:13px}
+ #map{bottom:calc(var(--gap) + 66px)}
+ .pilot #telemetry{bottom:calc(var(--gap) + 65px)}
+ .gameTools #pitButton{padding:0 9px}
+ #pitButton span{display:none}
+}
+#game:has(#touch:not([hidden])) #battery{left:auto;right:var(--gap);top:calc(64px + var(--gap));bottom:auto}
+#game:has(#touch:not([hidden])).pilot #speed{right:var(--gap);top:calc(152px + var(--gap));bottom:auto;transform:none}
+#game:has(#touch:not([hidden])).pilot #telemetry{display:none}
+@media(max-height:520px){
+ #game:has(#touch:not([hidden])) #battery{top:56px;right:10px}
+ #game:has(#touch:not([hidden])).pilot #speed{top:114px;right:10px}
+ #game:has(#touch:not([hidden])) #fpsReadout{top:54px;right:138px}
+}
+@media(max-width:542px){
+ #game:has(#touch:not([hidden])).pilot #speed{top:calc(126px + var(--gap))}
+ #game:has(#touch:not([hidden])) #battery{top:66px}
+}
+.tools button.usb{width:auto}
+#workshop{width:min(1560px,97vw);height:min(1000px,95dvh);max-height:96dvh;padding:0;margin:auto;background:#13171e;overflow:auto}
+#workshop[open]{display:flex;flex-direction:column}
+.workHead,.workTools,.workInputs,.lessonLinks,.angleViews,.workInfo{display:flex;align-items:center;gap:12px}
+.workHead{justify-content:space-between;border-bottom:1px solid var(--rule);padding:12px 22px;background:#13171e;z-index:3;position:sticky;top:0;flex:none}
+.workHead h2{font-size:21px}
+.workHead .seg button{padding:8px 18px}
+.workHead #exitLab{border:0;background:none;padding:8px 10px 8px 4px;color:#c6cedb}
+.workHead #exitLab:hover{color:white}
+.workBody{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30vw,450px);flex:1;min-height:0}
+.workDisplay{display:flex;flex-direction:column;min-width:0;min-height:0}
+.bench{position:relative;background:radial-gradient(ellipse at 48% 46%,#354456,#202731 57%,#0d1117);flex:1;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none}
+.bench:before{content:'';position:absolute;inset:0;background-image:linear-gradient(#cfdff40a 1px,transparent 1px),linear-gradient(90deg,#cfdff40a 1px,transparent 1px);background-size:32px 32px;pointer-events:none}
+.bench:after{content:'';position:absolute;inset:42% 14% 12%;z-index:-1;background:radial-gradient(ellipse,#0a0c13a6,transparent 66%);transform:rotate(16deg)}
+#axes{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.workInfo{position:absolute;left:22px;top:18px;z-index:1;align-items:flex-start;gap:5px;flex-direction:column;pointer-events:none;color:#b4bfce;font-size:13px}
+.workInfo b{font:italic 21px Russo,sans-serif;color:white}
+#bench{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+#bench:active{cursor:grabbing}
+#pins{pointer-events:none;position:absolute;inset:0}
+#pins button{pointer-events:auto;position:absolute;left:0;top:0;display:flex;padding:0;width:24px;height:24px;font-weight:700;font-size:12px;border:1.5px solid #ffc91eaa;background:#181d24eb;box-shadow:0 2px 6px #000a;color:var(--accent);border-radius:50%}
+#pins button.selected,#pins button:hover{color:#0b0d11;background:var(--accent);box-shadow:0 0 0 5px #ffca2149,0 3px 7px #0007;z-index:1}
+.workViews{position:absolute;top:18px;right:18px;display:grid;gap:6px}
+.workViews button{width:36px;height:36px;padding:0;background:#14191ecf;font-size:18px;color:#e2e8f1}
+.workViews svg{width:19px}
+.dragTip{position:absolute;font-size:12px;bottom:13px;left:22px;color:#b2bdc9;pointer-events:none}
+.workTools,.workInputs{padding:15px 22px;border-top:1px solid var(--rule)}
+.workTools .seg{flex:1}
+#teach{padding:15px 18px;font-size:14px;color:var(--accent)}
+.workInputs{gap:26px;padding-bottom:22px}
+.workInputs label{flex:1;min-width:0}
+.workInputs input{display:block;min-width:0}
+.workInputs span{display:flex;justify-content:space-between;font-size:13px;gap:5px}
+.lesson{border-left:1px solid var(--rule);overflow:auto;padding:22px;min-width:0;display:flex;flex-direction:column;gap:18px;background:#191e25}
+.lessonTabs{flex:none}
+.lessonIndex{letter-spacing:1.4px;font-size:12px;font-weight:600;text-transform:uppercase;color:var(--accent)}
+#lessonCopy h3{margin:7px 0 12px;font:23px Russo,sans-serif}
+#lessonCopy p{color:#d2d8e0;line-height:1.52;margin:10px 0}
+#lessonCopy .tip{font-size:13px;border-left:2px solid var(--accent);padding-left:13px;color:#c0cbd9;margin:16px 0 0}
+.lessonLinks{font-size:13px;gap:12px}
+.lessonLinks button{font-size:13px;gap:7px;padding:9px 11px}
+.lessonLinks a,#photoSource{color:#ffda63;text-decoration:none}
+.lessonLinks a:hover,#photoSource:hover{text-decoration:underline}
+#workParts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#workParts button{justify-content:start;gap:7px;font-size:13px;background:#10141a;color:#cbd3dc;text-align:left;padding:10px 9px;letter-spacing:-.1px;overflow-wrap:anywhere}
+#workParts button b{font-size:11px;color:#8f9cae}
+#workParts button.selected{border-color:#ffd52991;color:var(--accent);background:#ffcc2113}
+#workParts button.selected b{color:inherit}
+.angleViews{gap:6px;margin-top:16px}
+.angleViews button{font-size:13px;flex:1;padding:10px 5px}
+#photoView{position:absolute;inset:0;background:#10141bec;z-index:2;display:flex;align-items:center;justify-content:center}
+#photoView img{display:block;object-fit:contain;max-width:94%;max-height:80%;border-radius:7px}
+#photoState{color:white;font-size:14px;margin:0 18px}
+#exitPhoto{position:absolute;right:13px;top:13px;background:#101319ee}
+#photoSource{position:absolute;bottom:12px;left:20px;font-size:14px}
+@media(max-width:1110px){
+ .workHead{padding:10px 14px}.lesson{padding:15px;gap:13px}
+ .workTools,.workInputs{padding:12px 15px}
+ .workInputs{gap:14px}
+ .workTools button,#teach{font-size:13px}
+ #teach{padding:14px 9px}
+ .workInfo b{font-size:17px}
+}
+@media(max-width:875px),(max-height:510px){
+ #workshop{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border:0;border-radius:0}
+ .workBody{display:block;flex:0}
+ .workHead h2{font-size:17px}
+ .bench{height:clamp(310px,47svh,470px);flex:none}
+ .lesson{border-left:0;border-top:1px solid var(--rule);overflow:visible}
+ .workViews{top:10px;right:10px}
+ .workViews button{width:32px;height:32px}
+ .workInputs{gap:16px}
+ .workInfo{left:14px;top:13px;font-size:12px}
+ .dragTip{left:13px;bottom:7px;font-size:11px}
+ #pins button{width:21px;height:21px;font-size:10px}
+}
+@media(max-width:610px){
+ .workHead h2{display:none}
+ .workHead .seg button{font-size:13px;padding:7px 11px}
+ .workHead{padding:8px 12px}
+ .workHead #exitLab{font-size:13px}
+ .workTools{padding:9px 6px;gap:5px}
+ .workTools .seg button,#teach{font-size:11px;padding:10px 4px}
+ .workTools .seg{padding:2px}
+ .workInputs{padding:8px 10px;gap:11px}
+ .workInputs span{font-size:11px;flex-direction:column}
+ .workInputs output{font-size:13px}
+ .workInputs input{margin:4px 0}
+ .lesson{padding:14px}
+ #lessonCopy h3{font-size:20px}
+}
+#pins>i{display:block;position:absolute;top:0;left:0;transform-origin:left;height:1px;background:#ffffffab;box-shadow:0 0 2px #0008}
+#pins>i:before{content:'';position:absolute;left:-2px;top:-2px;width:5px;height:5px;border-radius:50%;background:white;box-shadow:0 0 3px #000}
+#pins>i.selected,#pins>i.selected:before{background:var(--accent)}
+#pins button{z-index:1}
+#pins button.selected{z-index:2}

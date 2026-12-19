@@ -4,3 +4,6 @@ test-output/
 __pycache__/
 *.log
 offline/
+
+.pio/
+.vscode/

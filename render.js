@@ -1,5 +1,6 @@
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
 import {specs} from './sim.js'
+import {transmitter,pilotSleeve,neighbour} from './pilot.js'
 const {cos,sin,PI,min,max}=Math
 const vs=`
 attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
@@ -203,7 +204,7 @@ function road(t){
   }
   return [m,line,gate]
 }
-function body(c,index){
+export function body(c,index){
   const m=new Mesh(),paint=parseInt(c.color.slice(1),16), blue=c.model==='wltoys'
   const scale=specs[c.model].length/.168
   const glass=0x172436,trim=0x10131a
@@ -265,6 +266,9 @@ function body(c,index){
   if(blue)m.box(-.006,.058,0,.014,.003,.023,0x101f37)
   const region=index?[257+84*((index-1)%3),385+64*Math.floor((index-1)/3),82,62]:[257,257,126,126]
   m.label(vertex(-13,58.6,-13),vertex(-13,58.6,13),vertex(-39,58.6,13),vertex(-39,58.6,-13),...region)
+  const shell=new Mesh(),chassis=new Mesh()
+  shell.buf=m.buf
+  m.buf=[]
   for(const side of [-1,1]){
     for(const end of [-1,1]){
       const x=end*specs[c.model].wheelbase/2
@@ -277,7 +281,20 @@ function body(c,index){
       }
     }
   }
-  return m
+  chassis.box(0,.004,0,.147,.005,.058,0x181d25)
+  chassis.box(.011,.009,-.016,.077,.014,.022,0x262931)
+  chassis.box(.011,.023,-.016,.055,.001,.018,paint)
+  chassis.box(-.017,.009,.008,.033,.018,.025,0x9babbc)
+  chassis.box(.042,.009,.009,.027,.01,.024,0x227862)
+  chassis.box(0,.013,0,.106,.004,.005,0xdfdbcc)
+  for(let k of [-1,1]){
+    chassis.box(.051*k,.010,0,.012,.007,.074,0x272632)
+    chassis.box(.074*k,.006,0,.009,.006,.074,0x171925)
+    chassis.box(.052*k,.012,0,.017,.012,.015,0x363f4e)
+    for(let f of [-1,1])chassis.box(.05*k,.014,.019*f,.004,.016,.004,0x1c1d21)
+  }
+  chassis.buf.push(...m.buf)
+  return {shell,chassis}
 }
 function shadow(){
   const m=new Mesh()
@@ -306,13 +323,14 @@ export function createRenderer(canvas){
   gl.clearColor(.65,.70,.76,1)
   const buffers=[]
   let stage,guide,gate,shade,models,track,yaw,oldCam,marker
+  let radio,people,pan,look,zoom
   function bake(m){
     const b=gl.createBuffer()
     buffers.push(b);gl.bindBuffer(gl.ARRAY_BUFFER,b)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.buf),gl.STATIC_DRAW)
     return {b,count:m.buf.length/9}
   }
-  function draw(m,x=0,y=0,z=0,heading=0,pitch=0,roll=0,h=0){
+  function draw(m,x=0,y=0,z=0,heading=0,pitch=0,roll=0,h=0,count=m.count){
     const c=cos(heading),s=sin(heading),p=cos(pitch),q=sin(pitch),r=cos(roll),t=sin(roll)
     const i=-q*r*c-s*t,j=p*r,k=-q*r*s+c*t
     gl.uniform3f(u.pos,x-i*h,y+(1-j)*h,z-k*h)
@@ -323,13 +341,19 @@ export function createRenderer(canvas){
     gl.vertexAttribPointer(attrs[0],3,gl.FLOAT,false,36,0)
     gl.vertexAttribPointer(attrs[1],4,gl.FLOAT,false,36,12)
     gl.vertexAttribPointer(attrs[2],2,gl.FLOAT,false,36,28)
-    gl.drawArrays(gl.TRIANGLES,0,m.count)
+    gl.drawArrays(gl.TRIANGLES,0,count)
   }
   function setup(race){
     buffers.forEach(b=>gl.deleteBuffer(b));buffers.length=0
     track=race.track
     ;[stage,guide,gate]=road(track).map(bake)
-    shade=bake(shadow());models=race.cars.map((c,i)=>bake(body(c.config,i)))
+    shade=bake(shadow())
+    models=race.cars.map((c,i)=>{
+      const {shell,chassis}=body(c.config,i)
+      return {shell:bake(shell),chassis:bake(chassis)}
+    })
+    radio=[...transmitter(Mesh),pilotSleeve(Mesh)].map(bake)
+    people=[bake(neighbour(Mesh,-1)),bake(neighbour(Mesh,1))]
     const ring=new Mesh()
     for(let i=0;i<28;i++){
       const v=(a,r)=>[cos(a*PI/14)*r,0,sin(a*PI/14)*r]
@@ -339,9 +363,30 @@ export function createRenderer(canvas){
     marker=bake(ring)
     oldCam=-1
   }
-  function render(race,index,cam,showLine,dt,ghost){
+  function hands(aspect,input){
+    // 3D arms have their own focal length, so looking across the hall never scales the radio.
+    gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.uniform1f(u.overview,0)
+    gl.uniform3f(u.eye,0,0,0)
+    gl.uniform3f(u.forward,0,0,-1)
+    gl.uniform3f(u.right,1,0,0);gl.uniform3f(u.up,0,1,0)
+    const lens=Math.min(2.24,aspect*2.9)
+    gl.uniform2f(u.lens,lens/aspect,lens)
+    const steer=input.steer||0,gas=input.throttle||0
+    const x=.021,y=-.329/lens,z=-.514
+    const turn=-steer*.69
+    draw(radio[0],x,y,z)
+    draw(radio[1],x,y,z,0,turn)
+    draw(radio[2],x+gas*.009,y-gas*.002,z)
+    const a=turn*.54
+    draw(radio[3],x+.037*(cos(turn)-cos(a)),y+.037*(sin(turn)-sin(a)),z,0,a)
+    draw(radio[4],x,y,z,0,0,0,0,Math.round(6*Math.abs(gas))*36)
+    draw(radio[5],x,y+.104*sin(a),z)
+  }
+  function render(race,index,cam,showLine,dt,ghost,input={},crowd=true){
     const c=race.cars[index],aspect=canvas.width/canvas.height
-    if(c.flipped||c.y>.035||c.offTrack)cam=0
+    if(cam===1&&(c.flipped||c.y>.035||c.offTrack))cam=0
+    const switched=cam!==oldCam
     if(cam!==oldCam||c.repair>0)yaw=c.yaw
     oldCam=cam
     const angle=c.yaw-yaw
@@ -362,6 +407,22 @@ export function createRenderer(canvas){
       height+=min(.17,c.y)+min(.08,c.speed*.02)
       fov+=min(.09,c.speed*.02)
     }
+    const b=track.bounds,stationX=(b.minX+b.maxX)/2,stationZ=b.maxZ+.77
+    if(cam===4){
+      // The pilot stays at the same point beside the course. Only the gaze moves.
+      x=stationX;z=stationZ;height=1.5;back=0
+      const dx=c.x-x+c.vx*.085,dz=c.z-z+c.vz*.085
+      const range=Math.hypot(dx,dz)
+      const wide=track.length>30
+      const yawGoal=-PI/2+Math.atan2(dx,Math.max(.08,-dz))*(wide?.96:.79)
+      const tiltGoal=-Math.atan2(1.5,range)-.052
+      const lensGoal=(wide?max(.245,min(.51,.23+1.04/range)):.50)/min(1,aspect**.52)
+      const f=switched?1:1-Math.exp(-dt*9)
+      pan=switched?yawGoal:pan+(yawGoal-pan)*f
+      look=switched?tiltGoal:look+(tiltGoal-look)*f
+      zoom=switched?lensGoal:zoom+(lensGoal-zoom)*f
+      heading=pan;tilt=look;fov=zoom
+    }
     const co=cos(heading),si=sin(heading),cp=cos(tilt),sp=sin(tilt)
     gl.uniform1f(u.overview,cam>=2?1:0)
     gl.uniform3f(u.eye,x-co*back,height,z-si*back)
@@ -380,14 +441,28 @@ export function createRenderer(canvas){
     for(const car of race.cars)draw(shade,car.x,.0015,car.z,car.yaw)
     if(ghost){
       gl.uniform1f(u.ghost,1)
-      draw(models[index],ghost.x,ghost.y,ghost.z,ghost.yaw,ghost.pitch,ghost.roll,.029)
+      draw(models[index].shell,ghost.x,ghost.y,ghost.z,ghost.yaw,ghost.pitch,ghost.roll,.029)
       gl.uniform1f(u.ghost,0)
     }
     gl.depthMask(true);gl.disable(gl.BLEND)
-    if(cam>=2)draw(marker,c.x,.004,c.z,c.yaw)
+    if(cam>=2&&(cam!==4||showLine))draw(marker,c.x,.004,c.z,c.yaw)
     for(let i=0;i<race.cars.length;i++){
       const b=race.cars[i]
-      if(i!==index||cam!==1)draw(models[i],b.x,b.y,b.z,b.yaw,b.pitch,b.roll,.029)
+      if(i!==index||cam!==1){
+        draw(models[i].chassis,b.x,b.y,b.z,b.yaw,b.pitch,b.roll,b.shell?.015:.029)
+      }
+      if(b.shell||i!==index||cam!==1){
+        const s=b.shell||b
+        draw(models[i].shell,s.x,s.y,s.z,s.yaw,s.pitch,s.roll,.029)
+      }
+    }
+    if(cam===4){
+      if(crowd)for(let i=0;i<race.cars.length-1;i++){
+        const side=i%2?1:-1, slot=Math.floor(i/2)
+        const lean=.039*sin(race.time*1.7+i)+side*max(0,side*(heading+PI/2)-.28)*.18
+        draw(people[i%2],stationX+side*(.67+slot*.53)+lean,0,stationZ-.095-.045*cos(race.time*1.8+i),-side*(.29+slot*.09),lean*.65)
+      }
+      hands(aspect,input)
     }
   }
   return {setup,render}

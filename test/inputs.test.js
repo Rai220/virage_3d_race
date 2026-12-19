@@ -85,3 +85,67 @@ test('Gamepad · no permissions or unknown hardware', () => {
   assert.deepEqual(c.read(),rest)
   assert.deepEqual(c.read(),rest)
 })
+
+test('USB Serial · wait for a valid packet, prefer it, and require neutral after signal loss', () => {
+  const gamepad = pad(0), tx = {...pad(99,''),axes:[0,0],buttons:[]}
+  const key = JSON.stringify([tx.id,'',2,0])
+  const profile = {dead:.1,bindings:[['a0',0,-1],['a0',0,1],['a1',0,1],['a1',0,-1],null,null,null,null]}
+  navigator.getGamepads = () => [gamepad]
+  globalThis.localStorage = {getItem:()=>JSON.stringify({profiles:{[key]:profile}}),setItem(){}}
+  let serial = null
+  const c = new Controls({external:()=>serial})
+  assert.equal(c.status().source,'gamepad')
+  c.selectExternal()
+  assert.equal(c.status().connected,false)
+  serial = tx
+  assert.deepEqual(c.status(),{source:'serial',name:tx.id,connected:true,ready:true,calibrated:true,armed:false})
+  assert.deepEqual(c.read(),rest)
+  tx.axes[1] = 1
+  assert.equal(c.read().throttle,1)
+  serial = null
+  assert.deepEqual(c.read(),rest)
+  assert.equal(c.status().connected,false)
+  serial = tx
+  assert.deepEqual(c.read(),rest)
+  tx.axes[1] = 0
+  c.read()
+  assert.equal(c.status().armed,true)
+  tx.axes[1] = -1
+  assert.equal(c.read().throttle,-1)
+  c.selectExternal(false)
+  assert.deepEqual(c.read(),rest)
+  delete globalThis.localStorage
+})
+
+test('Virage RC PWM · gamepad loss flag overrides off-centre trim and requires neutral after recovery', () => {
+  const p = pad(0,'')
+  p.id = 'Virage RC PWM (Vendor: 303a Product: 1001)'
+  p.buttons = Array.from({length:32},()=>({value:0}))
+  p.axes = [0,-.25]
+  const key = JSON.stringify([p.id,'',2,32])
+  const bindings = [['a0',0,-1],['a0',0,1],['a1',-.25,1],['a1',-.25,-1],null,null,null,null]
+  globalThis.localStorage = {getItem:()=>JSON.stringify({profiles:{[key]:{bindings}}})}
+  navigator.getGamepads = () => [p]
+  const c = empty()
+  c.read()
+  p.axes[1] = 1
+  assert.equal(c.read().throttle,1)
+  p.buttons[31].value = 1
+  p.axes[1] = 0
+  assert.deepEqual(c.read(),rest)
+  assert.ok(c.status().connected && !c.status().armed && !c.status().ready)
+  p.buttons[31].value = 0
+  p.axes[1] = 1
+  assert.deepEqual(c.read(),rest)
+  assert.deepEqual(c.read(),rest)
+  p.axes[1] = -.25
+  assert.deepEqual(c.read(),rest)
+  p.axes[1] = 1
+  assert.equal(c.read().throttle,1)
+  p.buttons.length = 16
+  p.mapping = 'standard'
+  assert.equal(c.status().ready,false)
+  p.id = 'Another brand'
+  assert.equal(c.status().ready,true)
+  delete globalThis.localStorage
+})

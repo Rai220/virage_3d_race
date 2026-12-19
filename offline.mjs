@@ -15,11 +15,12 @@ let html=read('index.html')
   .replace('src="assets/ldrc.webp"','')
 const images={ldrc:data('assets/ldrc.webp','image/webp'),wltoys:data('assets/wltoys.webp','image/webp')}
 let code='const embedded='+JSON.stringify(images)+';const modules={};\n'
-for(const name of ['laps','tracks','icons','inputs','net','lobby','sound','sim','render','fallback','main']){
+for(const name of ['laps','tracks','icons','hid','inputs','serial','battery','pilot','net','lobby','sound','sim','render','kit','workshop','fallback','main']){
   const src=read(name+'.js')
   const names=[...src.matchAll(/^export (?:function|class|const) (\w+)/gm)].map(m=>m[1])
   const body=src.replace(/^export /gm,'')
     .replace(/^import (\{.*?\}) from '\.\/(\w+)\.js'/gm,'const $1=modules.$2;')
+    .replace("await import('./workshop.js')","modules.workshop")
     .replace("await import('./fallback.js')",'modules.fallback')
     .replace("'assets/'+opt.model+'.webp'",'embedded[opt.model]')
   code+='modules.'+name+'=(()=>{\n'+body+'\nreturn {'+names.join(',')+'}})();\n'

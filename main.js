@@ -1,6 +1,7 @@
 import {LapCoach} from './laps.js'
 import {tracks,getTrack} from './tracks.js'
 import {icons,icon} from './icons.js'
+import {SerialLink} from './serial.js'
 import {Controls} from './inputs.js'
 import {createLobby} from './lobby.js'
 import {unlock,beep,updateSound} from './sound.js'
@@ -18,7 +19,7 @@ const clean=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const num=n=>n.toFixed(1).replace('.',',')
 const models={ldrc:'LDRC',wltoys:'WLtoys'},drives={fwd:'Передний',rwd:'Задний',awd:'Полный'}
 const colors=['#ffbc08','#378afe','#fd5143','#27dcc9','#bd81ff','#ff85c4']
-const cameras=['За машиной','Из салона','С трибуны','Сверху']
+const cameras=['За машиной','Из салона','С трибуны','Сверху','Глазами пилота']
 const storage='virage28.v1'
 function load(key,init){
   try{return JSON.parse(localStorage.getItem(storage+key))??init}catch{return init}
@@ -26,10 +27,15 @@ function load(key,init){
 function save(key,data){
   try{localStorage.setItem(storage+key,JSON.stringify(data))}catch{toast('Браузер не сохранил настройки')}
 }
-const stock=model=>({model,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1})
-const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:0,
-  sound:true,fps:false,quality:'auto',line:true,assist:true,ghost:true,controller:'auto',steer:1,
+const stock=model=>({model,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
+const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:4,crowd:true,
+  sound:true,fps:false,quality:'auto',line:true,assist:false,ghost:true,controller:'auto',steer:1,
   ldrc:stock('ldrc'),wltoys:stock('wltoys'),...load('settings',{})}
+// Keep both tuning profiles and lap history on upgrade. Move the old chase preset to trackside once.
+if(!opt.pilotView){
+  opt.cam=4;opt.assist=false;opt.pilotView=true
+}
+for(const m of Object.keys(models))opt[m]={...stock(m),...opt[m]}
 const records=load('records',[])
 const cfg=()=>opt[opt.model]
 const currentTrack=()=>getTrack(opt.track,opt.track==='virage'?opt.scale:1)
@@ -44,9 +50,11 @@ function toast(msg){
 const modal=$('modal'), content=$('content')
 let screen='',race=null,paused=false,ended=false,renderer,limited=false
 let player=0,network=false,guest=false,ids=[]
-const pad=new Controls({onCamera:camera,onReset:reset,onPause:pause})
+const serial=new SerialLink()
+let stopUsb
+const pad=new Controls({external:()=>serial.pad(),onCamera:camera,onReset:reset,onPause:pause})
 function dialog(name,title,html){
-  pad.unmount()
+  stopUsb?.();stopUsb=null;pad.unmount()
   screen=name
   $('heading').textContent=title
   content.innerHTML=html
@@ -55,7 +63,7 @@ function dialog(name,title,html){
   modal.scrollTop=0
 }
 function dismiss(){
-  pad.unmount()
+  stopUsb?.();stopUsb=null;pad.unmount()
   screen=''
   modal.close()
 }
@@ -152,17 +160,18 @@ $('track').onclick=()=>{
 $('tune').onclick=function tuning(){
   const c=cfg(), wl=opt.model==='wltoys'
   dialog('tune',models[opt.model]+' · '+(wl?'K989':'LD2801'),`
-    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · До ${Math.round(specs[opt.model].maxSpeed*3.6)} км/ч с завода</p>
+    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · До ${Math.round(specs[opt.model].maxSpeed*3.6)} км/ч с завода<br>${wl?'Независимая подвеска · 2S · 400 мА·ч':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
     <div class="label">Привод</div>
     <div class="seg">${Object.entries(drives).map(([d,t])=>'<button data-drive="'+d+'" class="'+(d===c.drive?'selected':'')+'">'+t+'</button>').join('')}</div>
     <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Отключите его, чтобы заблокировать ось.</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
     <hr>${slider('power','Лимит газа',20,100,c.power)}
     <p>Для первых кругов попробуйте ${wl?'25':'55'}%. Помощь с торможением включается в настройках.</p>
+    ${slider('charge','Заряд на старте',15,100,c.charge)}
     <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
     <div class="presets"><button id="stock">Заводские</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
   for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;saveSettings();tuning()}
   if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
-  bind('power motor grip'+(wl?' frontDiff rearDiff':''),c)
+  bind('power motor grip charge'+(wl?' frontDiff rearDiff':''),c)
   $('sport').onclick=()=>{
     opt[opt.model]={...stock(opt.model),motor:wl?1:1.1,grip:1.35}
     saveSettings();tuning()
@@ -177,6 +186,7 @@ function settings(){
     <div class="rows">
     ${select('cam','Камера',cameras,opt.cam)}
     ${select('quality','Графика',{auto:'Авто',low:'Быстро',high:'Чётко'},opt.quality)}
+    ${check('crowd','Другие пилоты у трассы',opt.crowd)}
     ${check('fps','Показывать FPS',opt.fps)}
     ${check('sound','Звук',opt.sound)}
     ${check('line','Стрелки траектории',opt.line)}
@@ -191,23 +201,38 @@ function settings(){
     if($('dimensions'))$('dimensions').textContent='Приближённый план. '+(b.maxX-b.minX).toFixed(2).replace('.',',')+' × '+(b.maxZ-b.minZ).toFixed(2).replace('.',',')+' м. Ширина дорожки '+Math.round(t.width*100)+' см.'
   }
   dims()
-  bind('cam quality fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
+  bind('cam quality crowd fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
     if(opt.sound)unlock();else updateSound(null,null,false)
     dims();adaptive=1
     if(race)resize()
   })
   $('done').onclick=back
 }
+function usbMenu(){
+  dialog('usb','Подключить пульт',`
+    <p>Подключите USB-кабель с передачей данных, включите на пульте режим <b>Joystick</b> или <b>Simulator</b>. Поверните руль, нажмите кнопку и выберите устройство.</p>
+    <div id="gamepadPanel"></div>
+    <details id="receiver"><summary>Приёмник через ESP32 / iBUS</summary><div id="serialPanel"></div></details>
+    <a class="guideLink" target="_blank" rel="noopener" href="https://github.com/Rai220/virage_3d_race/blob/main/USB.md">Как выбрать кабель и адаптер ↗</a>
+    <button class="primary" id="done">Готово</button>`)
+  pad.panel($('gamepadPanel'))
+  stopUsb=serial.panel($('serialPanel'),enabled=>pad.selectExternal(enabled))
+  $('receiver').open=!!serial.port
+  $('done').onclick=()=>{
+    if(pad.device()||serial.port){opt.controller='auto';saveSettings()}
+    back()
+  }
+}
 function controlMenu(){
-  dialog('controls','Управление',`<div class="settings">${select('controller','Способ',{auto:'Авто',mouse:'Мышь',touch:'Экранные стики',keys:'Клавиши'},opt.controller)}
+  dialog('controls','Управление',`<button id="connection"><i></i>Подключить пульт по USB</button><div class="settings">${select('controller','Способ',{auto:'Авто',mouse:'Мышь',touch:'Экранные стики',keys:'Клавиши'},opt.controller)}
     <p>В режиме «Авто» работают клавиши, геймпад и сенсорный экран.</p>
     <p><kbd>W</kbd> <kbd>S</kbd> Газ и задний ход · <kbd>A</kbd> <kbd>D</kbd> Руль<br>Можно использовать стрелки. Нажимайте коротко для лёгкого поворота. Пробел — тормоз, Shift — половина газа.</p>
-    <p><kbd>C</kbd> Камера · <kbd>R</kbd> Вернуться на трассу · <kbd>Esc</kbd> Пауза</p>
+    <p><kbd>C</kbd> Камера · <kbd>R</kbd> На трассу · <kbd>B</kbd> Боксы · <kbd>Esc</kbd> Пауза</p>
     <p>Мышью зажмите левую кнопку в любом месте трассы. Смещайте от точки нажатия в стороны для руля, вверх для газа и вниз для заднего хода. На экране используйте два стика.</p>
     ${slider('steer','Максимальный поворот руля',40,100,opt.steer)}
-    </div><hr><div id="gamepadPanel"></div><button class="primary" id="done">Готово</button>`)
+    </div><button class="primary" id="done">Готово</button>`)
   bind('controller steer')
-  pad.panel($('gamepadPanel'))
+  $('connection').onclick=usbMenu
   $('done').onclick=back
 }
 function showRecords(){
@@ -229,37 +254,46 @@ async function fullscreen(){
     else await document.documentElement.requestFullscreen()
   }catch{toast('Полный экран недоступен в этом браузере')}
 }
-for(const b of all('[data-action]'))b.onclick=({controls:controlMenu,settings,records:showRecords,fullscreen,pause,camera,reset,
+for(const b of all('[data-action]'))b.onclick=({usb:usbMenu,pit:requestPitStop,controls:controlMenu,settings,records:showRecords,fullscreen,pause,camera,reset,
   sound:()=>{opt.sound=!opt.sound;if(opt.sound){unlock();sfx('count')}else updateSound(null,null,false);sync()}
 })[b.dataset.action]
 function devices(){
   if(race)return
-  const p=pad.device()
-  $('padState').textContent=p?'Геймпад подключён':'Геймпад не подключён'
-  $('padState').parentNode.classList.toggle('connected',!!p)
+  const p=pad.status()
+  $('usbTitle').textContent=p.ready?'Пульт готов':p.connected?'Калибровать':'Подключить пульт'
+  $('padState').textContent=p.ready?'Пульт подключён':p.connected?'Нужна калибровка':serial.port?'Жду сигнал ESP32':'Пульт не подключён'
+  $('padState').parentNode.classList.toggle('connected',p.ready)
+  $('usbTitle').parentNode.classList.toggle('connected',p.ready)
 }
 icons();sync();devices()
 setInterval(devices,1300)
 
 // Inputs share the same normalized servo and ESC commands. No camera-relative steering.
 const down=new Set(),analog={steer:0,throttle:0}
-let keyWheel=0,keyGas=0,requestReset=false,usedHelp=false
+let keyWheel=0,keyGas=0,requestReset=false,requestPit=false,usedHelp=false
 const move=(v,to,d)=>v+value(to-v,-d,d)
 const driving=()=>race&&!ended&&!paused&&!modal.open
 function clear(){
   down.clear();keyWheel=keyGas=analog.steer=analog.throttle=0;requestReset=false
+  requestPit=false
   pointer=null
   $('clickPad').hidden=true
   pad.clear();moveSticks()
 }
+function requestPitStop(){
+  if(!driving())return
+  const c=race.cars[player]
+  if(!c.damage&&!c.empty&&c.soc>=.75){toast('Ремонт и замена батареи пока не нужны');return}
+  requestPit=true
+}
 function reset(){if(driving())requestReset=true}
 function camera(){
   if(!driving())return
-  opt.cam=limited?(opt.cam===0?3:0):(opt.cam+1)%4
+  opt.cam=limited?(opt.cam===0?3:0):(opt.cam+1)%cameras.length
   saveSettings();toast(cameras[opt.cam])
 }
 function readInput(dt){
-  const inp={throttle:0,steer:0,brake:0,reset:requestReset}
+  const inp={throttle:0,steer:0,brake:0,reset:requestReset,pit:requestPit}
   if(!driving())return inp
   const a=opt.controller==='auto'?pad.read():inp
   inp.reset=requestReset
@@ -289,7 +323,7 @@ function readInput(dt){
 }
 const keys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space']
 window.addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.altKey||e.metaKey||modal.open)return
+  if(e.ctrlKey||e.altKey||e.metaKey||document.querySelector('dialog[open]'))return
   if(!race){
     if(e.code==='Enter'&&document.activeElement===document.body&&!e.repeat)$('start').click()
     return
@@ -298,6 +332,7 @@ window.addEventListener('keydown',e=>{
   if(e.repeat)return
   if(e.code==='KeyC')camera()
   if(e.code==='KeyR')reset()
+  if(e.code==='KeyB')requestPitStop()
   if(e.code==='Escape'||e.code==='KeyP'){e.preventDefault();pause()}
 })
 window.addEventListener('keyup',e=>down.delete(e.code))
@@ -400,12 +435,23 @@ function hud(inp){
   $('time').textContent=elapsed>0?fmt(elapsed):'00.000'
   $('best').textContent=c.laps.length?fmt(Math.min(...c.laps)):'—'
   $('kmh').textContent=(c.u<-.08?'−':'')+(c.speed*3.6).toFixed(1)
-  $('damage').textContent=c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление'
+  const trouble=c.broken?'Сломана серва':c.empty?'Батарея села':c.gearBroken?'Сорваны шестерни':c.shell?'Слетел кузов':''
+  $('damage').textContent=trouble||(c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление')
+  $('volts').textContent=c.voltage.toFixed(2).replace('.',',')+' В'
+  $('cells').textContent=c.config.model==='ldrc'?'1S':'2S'
+  $('batteryData').textContent=(100*c.soc).toFixed(1).replace('.',',')+'%  ·  '+c.current.toFixed(2).replace('.',',')+' А'
+  $('chargeBar').firstElementChild.style.width=100*c.soc+'%'
+  $('battery').classList.toggle('depleted',c.empty||c.soc<.2||c.voltage/(c.config.model==='ldrc'?1:2)<3.42)
+  $('pitButton').hidden=c.repair>0||(!c.damage&&!c.empty&&c.soc>=.75)
+  $('pitButton').title='В боксы (B) · '+(9+7*c.damage).toFixed(1)+' с · ремонт и новая батарея'
+  $('game').classList.toggle('pilot',opt.cam===4)
   $('damage').style.color=c.damage>.005?'#ff9282':''
   const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
-  const issue=c.broken?'Поломка':c.flipped?'Переворот':c.offTrack?'Вылет':''
-  $('message').textContent=c.repair>0?'Ремонт · '+c.repair.toFixed(1)+' с':
+  const issue=c.flipped?'Переворот':c.offTrack?'Вылет':''
+  $('message').textContent=c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
+    c.broken||c.empty?trouble+' · '+($('touch').hidden?'B — в боксы':'Нажмите «Боксы»'):
     issue?issue+' · '+($('touch').hidden?'Нажмите R':'Нажмите ↻'):
+    c.gearBroken&&c.impact>.08?'Шестерни повреждены. Можно ехать дальше':
     wrong?'Обратное направление':race.time<showLapUntil?'Круг '+lapsSeen+' · '+fmt(c.laps[lapsSeen-1]):''
   $('steering').style.left=50+46*inp.steer+'%'
   $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
@@ -504,10 +550,10 @@ function pauseMenu(){
   dialog('pause',network?'Меню заезда':'Пауза',`
     ${network?'<p>Сетевая гонка продолжается. Управление приостановлено.</p>':''}
     <button id="resume" class="primary">Продолжить</button>
-    <button id="pcontrols">Управление</button><button id="psettings">Настройки</button>
+    <button id="pauseUSB">Подключить пульт</button><button id="pcontrols">Управление</button><button id="psettings">Настройки</button>
     ${network?'':'<button id="restart">Начать заново</button>'}
     <button id="leave">Выйти в меню</button>`)
-  $('resume').onclick=resume;$('pcontrols').onclick=controlMenu;$('psettings').onclick=settings
+  $('pauseUSB').onclick=usbMenu;$('resume').onclick=resume;$('pcontrols').onclick=controlMenu;$('psettings').onclick=settings
   if(!network)$('restart').onclick=solo
   $('leave').onclick=toMenu
 }
@@ -569,11 +615,12 @@ function toMenu(stay=false){
 
 // The host simulates the entire field. Replicate only the observable state at 25 Hz.
 // Clients predict the short gap between snapshots for rendering, never for timing laps.
-const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets'.split(' ')
+const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase'.split(' ')
 function snapshot(){
   const cars=race.cars.map(c=>[
     fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
-    c.laps,c.flipped,c.offTrack,c.broken,c.finished])
+    c.laps,c.flipped,c.offTrack,c.broken,c.finished,c.gearBroken,c.inPit,c.empty,
+    c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll]])
   lobby.net.send({t:'state',time:race.time,cd:countdown,cars})
 }
 function receive(id,data){
@@ -583,7 +630,7 @@ function receive(id,data){
   if(data.t==='input'&&!guest){
     const i=ids.indexOf(id)
     if(i<=0)return
-    inputs[i]={steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),reset:!!data.r}
+    inputs[i]={steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),reset:!!data.r||!!inputs[i].reset,pit:!!data.p||!!inputs[i].pit}
     lastArrival[i]=performance.now()
     return
   }
@@ -598,6 +645,10 @@ function receive(id,data){
     const c=race.cars[i],a=data.cars[i]
     fields.forEach((k,j)=>c[k]=a[0][j])
     c.laps=a[1];c.flipped=a[2];c.offTrack=a[3];c.broken=a[4];c.finished=a[5]
+    c.gearBroken=!!a[6];c.inPit=!!a[7];c.empty=!!a[8]
+    const p=a[9]
+    c.shell=Array.isArray(p)&&p.length===6&&p.every(Number.isFinite)?
+      {x:p[0],y:p[1],z:p[2],yaw:p[3],pitch:p[4],roll:p[5]}:null
   }
   if(!ended)coach.observe(race,race.cars[player])
   snap={at:performance.now(),cars:data.cars}
@@ -608,7 +659,7 @@ function tick(now){
   const dt=value((now-clock)/1000,0,network?1.2:.25)
   if(dt<.001)return
   clock=now
-  const send=network&&(now-lastSent>=38||requestReset)
+  const send=network&&(now-lastSent>=38||requestReset||requestPit)
   if(driving()&&(!guest||send)){
     lastInput=readInput(Math.min(.08,(now-stamp)*.001))
     usedHelp||=opt.assist
@@ -616,8 +667,8 @@ function tick(now){
   }else if(!driving())lastInput={steer:0,throttle:0,brake:1}
   if(guest){
     if(send){
-      lobby.net.send({t:'input',s:lastInput.steer,g:lastInput.throttle,b:lastInput.brake,r:lastInput.reset})
-      lastSent=now;requestReset=false
+      lobby.net.send({t:'input',s:lastInput.steer,g:lastInput.throttle,b:lastInput.brake,r:lastInput.reset,p:lastInput.pit})
+      lastSent=now;requestReset=requestPit=false
     }
     return
   }
@@ -630,7 +681,8 @@ function tick(now){
     if(countdown>0){countdown=Math.max(0,countdown-step);continue}
     stepRace(race,inputs,step)
     if(!ended)coach.observe(race,race.cars[player])
-    requestReset=false
+    requestReset=requestPit=false
+    if(network)for(let i=1;i<inputs.length;i++)inputs[i].reset=inputs[i].pit=false
   }
   if(send){lastSent=now;snapshot();dirty=true}
 }
@@ -653,7 +705,7 @@ function loop(now){
   const c=race.cars[player]
   if(!paused){
     const ghost=opt.ghost&&race.cars.length===1?coach.ghost(race.time-c.lapStart):null
-    renderer.render(race,player,opt.cam,opt.line,dt,ghost)
+    renderer.render(race,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd)
     hud(lastInput)
     if(!countdown&&opt.sound)updateSound(c,lastInput,true)
   }
@@ -666,3 +718,18 @@ function loop(now){
     frames=0;fpsTime=now
   }
 }
+
+$('explore').onclick=async()=>{
+  $('explore').disabled=true
+  try{
+    const {workshop}=await import('./workshop.js')
+    workshop(opt.model)
+  }catch(error){
+    console.error(error)
+    toast('Не удалось открыть 3D-модель. Проверьте WebGL и соединение.')
+  }finally{$('explore').disabled=false}
+}
+
+// Lesson bookmarks open a panel. USB permissions always require a separate click.
+if(location.hash==='#workshop')$('explore').click()
+if(location.hash==='#usb')usbMenu()

@@ -94,6 +94,13 @@ export function createFallback(canvas) {
       rect('#fff',71,k*21-8,9,16)
       rect('#ef233c',-70,k*27-8,7,16)
     }
+    if (c.shell) {
+      rect('#19212c',-72,-34,144,68)
+      rect('#9aa2ae',-30,-25,40,18)
+      rect(c.config.color,-21,3,56,21)
+      g.restore()
+      return
+    }
     if (c.flipped) {
       rect('#6f7883',-42,-24,84,48)
       rect(dark,-36,-14,72,28)
@@ -149,6 +156,7 @@ export function createFallback(canvas) {
     g.lineWidth = 1/zoom
     g.stroke()
     g.drawImage(map,left,top,width,depth)
+    for(const b of race.cars)if(b.shell)car({...b.shell,config:b.config},false,zoom)
     race.cars.forEach((b,i)=>{if (index!==i) car(b,false,zoom)})
     if (ghost) {
       g.globalAlpha = .38

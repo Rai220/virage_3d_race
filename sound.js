@@ -116,6 +116,14 @@ export function updateSound(car, input, isOn) {
     pulse('sine', 285, 82, .41 * impact, now, .14)
   }
   engine.impact = impact
+  // A stripped gear repeatedly catches and releases under motor load.
+  if (car.gearBroken && !car.broken && !car.empty && !car.repair && Math.abs(input.throttle)>.06 &&
+      (engine.phase==null||car.gearPhase<engine.phase)){
+    const force=.25+.75*Math.abs(input.throttle)
+    pulse('noise',4100,1600,.54*force,now,.029)
+    pulse('triangle',860,235,.20*force,now+.004,.021)
+  }
+  engine.phase=car.gearBroken?car.gearPhase:null
   if (now < engine.next) return
   engine.next = now + .022
   const [shaft, brushes, gears, tires] = engine.voices
@@ -124,7 +132,7 @@ export function updateSound(car, input, isOn) {
   const throttle = input?.throttle || 0
   const load = unit(Math.abs(throttle) * (car.config?.power ?? 1)) * (1 - unit(input?.brake))
   const slip = unit(car.skid)
-  const spinning = car.broken || car.flipped || car.finished || car.repair ? 0 : unit(rolling * .6 + load)
+  const spinning = car.empty || car.broken || car.flipped || car.finished || car.repair ? 0 : unit(rolling * .6 + load)
   // 25 mm tire diameter, approximately 5.3 motor turns per revolution at the wheel.
   const hz = Math.max(48, speed * 67.5 + load * (22 + 115 * slip))
   tune(shaft, hz, .08 * spinning, now)

@@ -43,3 +43,18 @@
 .pad-step span { font-size: 12px; color: var(--pad-accent); text-transform: uppercase; letter-spacing: .07em }
 .pad-step strong { font-size: 18px }
 .pad-step output { text-align: left; color: var(--pad-dim) }
+.pad-ui .pad-finish { width: 100%; margin-top: 8px; color: var(--pad-accent) }
+.pad-signals { background: #101318; border-radius: 10px; padding: 11px 13px; margin-top: 12px }
+.pad-ui details summary { color: #e6ebf2; font-size: 13px }
+.pad-ui details[open] summary { margin-bottom: 9px }
+.pad-axes { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 5px 18px }
+.pad-axes > div { display: grid; grid-template-columns: 18px 1fr 47px; gap: 4px; align-items: center; font-size: 12px }
+.pad-axes span, .pad-buttons { color: var(--pad-dim); font-variant-numeric: tabular-nums }
+.pad-buttons:not(:empty) { margin-top: 7px; font-size: 12px }
+.pad-usb { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px }
+.pad-usb .pad-hid { font-size: 13px; flex: 1 0 auto }
+.pad-usb details { flex: 1 0 auto; max-width: 100% }
+.pad-usb details[open] { width: 100% }
+.pad-usb ol { margin: 8px 0; padding-left: 22px }
+.pad-usb li, .pad-usb p, .pad-ui .pad-warning { font-size: 13px; color: var(--pad-dim) }
+.pad-ui .pad-warning:not(:empty) { color: var(--pad-accent); margin-top: 9px }
