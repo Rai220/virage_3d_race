@@ -14,6 +14,52 @@ function pad(index, mapping = 'standard') {
 const rest = {steer:0,throttle:0,brake:0}
 const empty = () => new Controls()
 
+test('Gamepad · standard B requests the pits once per press, never on rearming', () => {
+  const p = pad(0)
+  navigator.getGamepads = () => [p]
+  let calls = 0
+  const c = new Controls({onPit:()=>calls++})
+  c.read()
+  p.buttons[1].value = 1
+  c.read()
+  c.read()
+  assert.equal(calls,1)
+  c.clear()
+  c.read()
+  c.read()
+  assert.equal(calls,1)
+  p.buttons[1].value = 0
+  c.read()
+  p.buttons[1].value = 1
+  c.read()
+  assert.equal(calls,2)
+})
+
+test('Gamepad · keep a legacy B assignment and activate a separately calibrated pit button', () => {
+  const p = pad(0)
+  const key = JSON.stringify([p.id,p.mapping,p.axes.length,p.buttons.length])
+  const bindings = [['a0',0,-1],['a0',0,1],['b7',0,1],['b6',0,1],null,['b1',0,1],null,null]
+  navigator.getGamepads = () => [p]
+  globalThis.localStorage = {getItem:()=>JSON.stringify({profiles:{[key]:{bindings}}})}
+  const calls = []
+  const callbacks = {onCamera:()=>calls.push('camera'),onPit:()=>calls.push('pit')}
+  const legacy = new Controls(callbacks)
+  legacy.read()
+  assert.ok(legacy.status().calibrated)
+  p.buttons[1].value = 1
+  legacy.read()
+  assert.deepEqual(calls,['camera'])
+  p.buttons[1].value = 0
+  bindings.push(['b5',0,1])
+  const updated = new Controls(callbacks)
+  updated.read()
+  p.buttons[5].value = 1
+  updated.read()
+  updated.read()
+  assert.deepEqual(calls,['camera','pit'])
+  delete globalThis.localStorage
+})
+
 test('Gamepad · neutral arming, analog triggers and single events', () => {
   const p = pad(1)
   navigator.getGamepads = () => [null, p]

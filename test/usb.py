@@ -40,7 +40,8 @@ window.pulses=(steer,gas)=>{
   rx.feed(packet,clock+=8)
 }
 window.loseSignal=()=>{clock+=300}
-window.ctrl=new Controls({external:()=>rx.pad(clock)})
+window.pits=0
+window.ctrl=new Controls({external:()=>rx.pad(clock),onPit:()=>window.pits++})
 document.querySelector('dialog').showModal()
 ctrl.panel(document.querySelector('#host'))
 </script></html>
@@ -90,7 +91,13 @@ def check(page):
         page.wait_for_selector('.pad-go:enabled')
         js('signal()')
         page.click('.pad-go')
-    page.click('.pad-finish')
+    for _ in range(4):
+        page.click('.pad-skip')
+    assert 'боксах' in page.inner_text('.pad-step strong')
+    js('signal(1450,1550,2)')
+    page.wait_for_selector('.pad-go:enabled')
+    js('signal()')
+    page.click('.pad-go')
     page.wait_for_selector('.pad-clear')
     assert js('ctrl.status().ready && ctrl.status().calibrated')
     js("""const dead=document.querySelector('.pad-dead input');dead.value=10;
@@ -111,6 +118,18 @@ def check(page):
     page.wait_for_selector('.pad-clear')
     assert js('ctrl.status().ready && ctrl.status().calibrated')
     assert page.input_value('.pad-dead input') == '10'
+    assert 'Кнопка 2' in page.inner_text('.pad-bindings span:last-child')
+    page.click('.pad-pit')
+    page.click('.pad-go')
+    js('signal(1450,1550,1)')
+    page.wait_for_selector('.pad-go:enabled')
+    js('signal()')
+    page.click('.pad-go')
+    assert 'Кнопка 1' in page.inner_text('.pad-bindings span:last-child')
+    js('ctrl.unmount();ctrl.read();signal(1675,1300,1);ctrl.read()')
+    assert js('ctrl.read()') == v
+    assert js('pits') == 1
+    js('signal();ctrl.panel(document.querySelector("#host"))')
     js('ctrl.selectExternal()')
     assert not js('ctrl.status().connected')
     js('pulses(1500,1850);pulses(1500,1850)')

@@ -1,8 +1,10 @@
 // Metres on the floor. Each vertex is [x, z, radius of the centreline].
 // The timing loop lies at the first point, on a straight. Positive yaw turns right.
 const layouts = [
-  {id:'virage', name:'Клуб «Вираж»', width:.50, level:'Клубная', note:'По мотивам клубной трассы • схема примерная',
-    nodes:[[1.4,0],[2.86,0,.38],[2.86,1.76,.36],[0,1.76,.295],[0,1.17,.29],[2.15,1.17,.29],[2.15,.58,.29],[0,.58,.29],[0,0,.29]]},
+  // Viewed from the drivers' side (+Z). The painted stripe, not the timing
+  // bridge on the opposite straight, is s=0 for comparing laps to the footage.
+  {id:'virage', name:'Клуб «Вираж»', width:.83, level:'Клубная', note:'По видео клуба · 9 × 6 плиток',
+    nodes:[[3.20,2.5],[4,2.5,.50],[4,.5,.50],[.5,.5,.50],[.5,2.5,.50],[1.5,2.5,.50],[1.5,1.5,.50],[2.5,1.5,.50],[2.5,2.5,.50]]},
   {id:'hall', name:'Большой зал', width:.84, level:'Средняя', note:'Две шпильки и скоростной внешний сектор',
     nodes:[[2,0],[4.4,0,.52],[4.4,3,.53],[0,3,.50],[0,2,.47],[3.32,2,.48],[3.32,1,.46],[0,1,.47],[0,0,.48]]},
   {id:'oval', name:'Первый старт', width:1, level:'Лёгкая',note:'Широкий овал для отработки руля и газа',
@@ -18,6 +20,56 @@ const layouts = [
 ]
 const {sin,cos,atan2,hypot,abs,round,floor}=Math
 const wrap=(s,l)=>s-l*floor(s/l)
+// Surveyed rail centre lines. Both outlines run clockwise, so the usable
+// track is inside the outer boundary and outside the infield. Each pair
+// of back-to-back rails ends in a round cap. The bends on the outside of
+// the course are much tighter than a fixed-width offset of a racing line.
+const outlines=[
+  [[.05,.05,.45],[4.45,.05,.45],[4.45,2.95,.45],[2.05,2.95,.45],
+   [2.05,1.95,.05],[1.95,1.95,.05],[1.95,2.95,.45],[.05,2.95,.45]],
+  [[.95,.95,.05],[3.55,.95,.05],[3.55,2.05,.05],[2.95,2.05,.05],
+   [2.95,1.05,.45],[1.05,1.05,.45],[1.05,2.05,.05],[.95,2.05,.05]]
+]
+
+function clubGeometry(scale){
+  const half=.035*scale
+  const rails=outlines.map(nodes=>buildTrack({id:'rail',width:0,nodes},scale))
+  const bounds={minX:0,minZ:0,maxX:4.5*scale,maxZ:3*scale}
+  // Index short rail segments once. A nearby straight or a hairpin on a
+  // different branch must never become a shortcut for the lap counter.
+  const bin=.25*scale, buckets=new Map(), key=(i,j)=>i+64*j
+  for(const rail of rails){
+    const points=rail.points
+    for(let i=0;i<points.length;i++){
+      const a=points[i],b=points[(i+1)%points.length],dx=b.x-a.x,dz=b.z-a.z
+      const seg={x:a.x,z:a.z,dx,dz,inv:1/(dx*dx+dz*dz)}
+      const margin=half+.155
+      for(let x=floor((Math.min(a.x,b.x)-margin)/bin);x<=floor((Math.max(a.x,b.x)+margin)/bin);x++){
+        for(let z=floor((Math.min(a.z,b.z)-margin)/bin);z<=floor((Math.max(a.z,b.z)+margin)/bin);z++){
+          const k=key(x,z)
+          if(!buckets.has(k))buckets.set(k,[])
+          buckets.get(k).push(seg)
+        }
+      }
+    }
+  }
+  function boundary(x,z){
+    const list=buckets.get(key(floor(x/bin),floor(z/bin)))
+    if(!list)return null
+    let min=(.155+half)**2,nx=0,nz=0
+    for(const a of list){
+      const t=Math.max(0,Math.min(1,((x-a.x)*a.dx+(z-a.z)*a.dz)*a.inv))
+      const dx=a.x+a.dx*t-x,dz=a.z+a.dz*t-z
+      const d=dx*dx+dz*dz
+      if(d<min){min=d;nx=dx;nz=dz}
+    }
+    if(!nx&&!nz)return null
+    const dist=Math.sqrt(min)
+    return {nx:nx/dist,nz:nz/dist,clearance:dist-half}
+  }
+  return {rails,half,bounds,boundary,gate:{x:2.25*scale,z:.5*scale},version:'club9x6'}
+}
+
 export function buildTrack(data,scale=1) {
   const nodes=data.nodes.map(([x,z,r=0])=>[x*scale,z*scale,r*scale])
   const n=nodes.length, width=data.width*scale
@@ -41,7 +93,7 @@ export function buildTrack(data,scale=1) {
       length+=b.r*abs(b.angle)
     }
   }
-  const size=Math.ceil(length/.036), ds=length/size
+  const size=Math.ceil(length/(data.id==='rail' ? .015*scale : .036)), ds=length/size
   function sample(s) {
     s=wrap(s,length)
     let i=sections.length-1
@@ -70,7 +122,9 @@ export function buildTrack(data,scale=1) {
     proj.d=(z-proj.z)*cos(proj.yaw)-(x-proj.x)*sin(proj.yaw)
     return proj
   }
-  return {...data,scale,width,length,bounds,points,sample,nearest,turns:n-1}
+  const track={...data,scale,width,length,bounds,points,sample,nearest,turns:n-1}
+  if(data.id==='virage')Object.assign(track,clubGeometry(scale))
+  return track
 }
 export const tracks=layouts.map(l=>buildTrack(l))
 export function getTrack(id,scale=1){

@@ -285,8 +285,14 @@ td:first-child,th:first-child{text-align:left}
 #volts{font:18px/1.15 Russo,sans-serif}
 #cells{color:#ccd6e6;font-weight:bold}
 #batteryData{color:#cbd3df;text-align:center;font-size:12px}
-#map{bottom:calc(var(--gap) + 86px)}
+#motorHeat{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #ffffff24;padding-top:5px;font-size:12px;color:#cbd3df}
+#motorTemp{color:#fff}
+#motorHeat.hot,#motorHeat.hot strong{color:#ff9282}
+#game:has(#motorHeat.hot) #damage{display:block}
+#map{bottom:calc(var(--gap) + 112px)}
 .gameTools #pitButton{width:auto;gap:7px;padding:0 14px;color:var(--accent)}
+#pitButton kbd{border:1px solid #ffffff60;padding:2px 5px;border-radius:5px;font:600 12px Golos,sans-serif;color:white}
+#game:has(#touch:not([hidden])) #pitButton kbd{display:none}
 .pilot #telemetry{bottom:calc(var(--gap) + 100px);left:auto;right:var(--gap);transform:none}
 @media(min-width:921px) and (max-width:1240px){
  .tools .usb{padding-inline:10px;font-size:0;gap:0}.tools .usb svg{width:20px;height:20px}
@@ -321,21 +327,22 @@ td:first-child,th:first-child{text-align:left}
 @media(max-width:740px),(max-height:510px){
  #battery{padding:8px 10px;gap:3px}
  #volts{font-size:14px}#cells,#batteryData{font-size:10px}#chargeBar{width:21px;height:13px}
- #map{bottom:calc(var(--gap) + 66px)}
+ #motorHeat{font-size:10px;padding-top:3px}
+ #map{bottom:calc(var(--gap) + 83px)}
  .pilot #telemetry{bottom:calc(var(--gap) + 65px)}
  .gameTools #pitButton{padding:0 9px}
  #pitButton span{display:none}
 }
 #game:has(#touch:not([hidden])) #battery{left:auto;right:var(--gap);top:calc(64px + var(--gap));bottom:auto}
-#game:has(#touch:not([hidden])).pilot #speed{right:var(--gap);top:calc(152px + var(--gap));bottom:auto;transform:none}
+#game:has(#touch:not([hidden])).pilot #speed{right:var(--gap);top:calc(174px + var(--gap));bottom:auto;transform:none}
 #game:has(#touch:not([hidden])).pilot #telemetry{display:none}
 @media(max-height:520px){
  #game:has(#touch:not([hidden])) #battery{top:56px;right:10px}
- #game:has(#touch:not([hidden])).pilot #speed{top:114px;right:10px}
+ #game:has(#touch:not([hidden])).pilot #speed{top:134px;right:10px}
  #game:has(#touch:not([hidden])) #fpsReadout{top:54px;right:138px}
 }
 @media(max-width:542px){
- #game:has(#touch:not([hidden])).pilot #speed{top:calc(126px + var(--gap))}
+ #game:has(#touch:not([hidden])).pilot #speed{top:calc(138px + var(--gap))}
  #game:has(#touch:not([hidden])) #battery{top:66px}
 }
 .tools button.usb{width:auto}

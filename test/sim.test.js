@@ -271,8 +271,9 @@ test('track seams affect the wheel that crosses first, without frame-rate-depend
   for(const model of ['ldrc','wltoys']){
     const r=createRace(getTrack('virage'),[{model}])
     const c=r.cars[0],b=specs[model]
-    c.x=1.5-b.wheelbase/2
-    c.s=.1-b.wheelbase/2
+    const start=r.track.sample(0)
+    c.x=Math.ceil(start.x*2)/2-b.wheelbase/2
+    c.s=c.x-start.x
     c.progress=c.s
     stepRace(r)
     near(c.wheels[0].height,.0005)

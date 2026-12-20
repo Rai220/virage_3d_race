@@ -19,7 +19,7 @@ Object.defineProperty(navigator,'getGamepads',{value:()=>{
     const lateral=dz*Math.cos(c.yaw)-dx*Math.sin(c.yaw)
     const steer=Math.atan(.22*lateral/(dx*dx+dz*dz))/.48
     virtual.axes[0]=Math.sign(steer)*(.07+.93*Math.min(1,Math.abs(steer)))
-    virtual.buttons[7].value=.49
+    virtual.buttons[7].value=.70
   }else{
     virtual.axes[0]=0
     virtual.buttons[7].value=0
@@ -34,6 +34,7 @@ def test(page, url):
         content_type="text/javascript", body=(ROOT/'main.js').read_text() + PILOT))
     page.goto(url)
     page.click('[data-mode="solo"]')
+    page.select_option('#soloGhost','club')
     page.click('[data-step="laps"][data-inc="-1"]')
     page.click('#start')
     page.evaluate('window.drive=true')
@@ -52,6 +53,9 @@ def test(page, url):
         page.click('#export')
     rows=Path(download.value.path()).read_text(encoding='utf-8-sig').splitlines()
     assert len(rows)==3
+    temp = rows[0].split(';').index('Мотор на отсечке, °C')
+    readings = [float(row.split(';')[temp].replace(',','.')) for row in rows[1:]]
+    assert 22 < readings[0] < readings[1] < 80
     for row in rows[1:]:
         parts=[float(x.replace(',','.')) for x in row.split(';')[-4:]]
         assert abs(sum(parts[:3])-parts[3])<.003, parts

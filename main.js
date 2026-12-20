@@ -1,5 +1,6 @@
 import {ratedSpeed} from './battery.js'
 import {LapCoach} from './laps.js'
+import {clubGhost,clubTime} from './recorded.js'
 import {tracks,getTrack} from './tracks.js'
 import {icons,icon} from './icons.js'
 import {SerialLink} from './serial.js'
@@ -38,7 +39,19 @@ if(!opt.pilotView){
 }
 for(const m of Object.keys(models))opt[m]={...stock(m),...opt[m]}
 const records=load('records',[])
-const cfg=()=>opt[opt.model]
+// Keep an independent throttle trim on this circuit. All mechanical settings
+// still belong to the car, including changes made before switching tracks.
+const clubCar=()=>opt.track==='virage'&&opt.model==='ldrc'
+const clubLimit=.65
+opt.clubPower??=opt.ldrc.power===1?clubLimit:opt.ldrc.power
+const cfg=()=>clubCar()?{...opt.ldrc,power:opt.clubPower}:opt[opt.model]
+function setConfig(c){
+  if(clubCar()){
+    opt.clubPower=c.power
+    opt.ldrc={...c,power:opt.ldrc.power}
+  }else opt[opt.model]=c
+  saveSettings()
+}
 const speedLabel=c=>'до '+Number((ratedSpeed(c)*3.6*c.power).toFixed(1)).toLocaleString('ru-RU')+' км/ч'
 const currentTrack=()=>getTrack(opt.track,opt.track==='virage'?opt.scale:1)
 const saveSettings=()=>save('settings',opt)
@@ -54,7 +67,7 @@ let screen='',race=null,paused=false,ended=false,renderer,limited=false
 let player=0,network=false,guest=false,ids=[]
 const serial=new SerialLink()
 let stopUsb
-const pad=new Controls({external:()=>serial.pad(),onCamera:camera,onReset:reset,onPause:pause})
+const pad=new Controls({external:()=>serial.pad(),onCamera:camera,onReset:reset,onPit:requestPitStop,onPause:pause})
 function dialog(name,title,html){
   stopUsb?.();stopUsb=null;pad.unmount()
   screen=name
@@ -117,16 +130,27 @@ function sync(){
   $('hero').src='assets/'+opt.model+'.webp'
   $('hero').alt=models[opt.model]+' № 28'
   $('model').textContent=models[opt.model]
-  $('speedLabel').textContent=speedLabel(c)
+  $('speedLabel').textContent=clubCar()&&c.power<1?'Газ '+Math.round(c.power*100)+'%':speedLabel(c)
   $('driveName').textContent=drives[c.drive]+' привод'
   const f=c.frontDiff&&c.drive!=='rwd',r=c.rearDiff&&c.drive!=='fwd'
   $('diffName').textContent=f&&r?'Два дифференциала':f?'Передний дифференциал':r?'Задний дифференциал':'Без дифференциалов'
   $('trackName').textContent=t.name
   $('trackInfo').textContent=num(t.length)+' м · '+t.turns+' '+(t.turns===4?'поворота':'поворотов')
   $('trackArt').innerHTML=diagram(t)
-  for(const field of ['laps','bots'])$(field).textContent=opt[field]
+  if(!opt.laps&&opt.mode!=='solo')opt.laps=1
+  $('laps').textContent=opt.laps||'∞'
+  $('lapsTitle').textContent=opt.laps?'Круги':'Без лимита'
+  const less=document.querySelector('[data-step="laps"][data-inc="-1"]')
+  less.textContent=opt.mode==='solo'&&opt.laps===1?'∞':'−'
+  less.title=less.textContent==='∞'?'Тренировка без ограничения кругов':'Меньше кругов'
+  less.setAttribute('aria-label',less.title)
+  $('bots').textContent=opt.bots
   $('level').value=opt.level
   $('soloLine').checked=opt.line
+  const ghosts={best:'Мой лучший'}
+  if(clubCar()&&t.scale===1)ghosts.club='Клуб · '+clubTime.toFixed(2).replace('.',',')+' с'
+  ghosts.off='Выкл.'
+  $('soloGhost').innerHTML=list(ghosts,!opt.ghost?'off':opt.videoGhost&&ghosts.club?'club':'best')
   $('soloCamera').innerHTML=list(cameras,opt.cam)
   $('start').querySelector('strong').textContent=opt.mode==='net'?'В комнату':'На старт'
   for(const b of all('[data-if]'))b.hidden=b.dataset.if!==opt.mode
@@ -136,7 +160,7 @@ function sync(){
   }
   for(const b of all('[data-step]')){
     const k=b.dataset.step, v=opt[k]+Number(b.dataset.inc)
-    b.disabled=v<1||v>(k==='bots'?5:30)
+    b.disabled=v<(k==='laps'&&opt.mode==='solo'?0:1)||v>(k==='bots'?5:30)
   }
   all('[data-action="sound"]').forEach(b=>{
     b.innerHTML=icon(opt.sound?'volume':'mute');b.title=opt.sound?'Выключить звук':'Включить звук'
@@ -152,6 +176,11 @@ $('prev').onclick=$('next').onclick=()=>switchCar()
 for(const b of all('[data-mode]'))b.onclick=()=>{opt.mode=b.dataset.mode;sync()}
 for(const b of all('[data-step]'))b.onclick=()=>{opt[b.dataset.step]+=Number(b.dataset.inc);sync()}
 $('soloLine').onchange=e=>{opt.line=e.target.checked;sync()}
+$('soloGhost').onchange=e=>{
+  opt.ghost=e.target.value!=='off'
+  if(clubCar()&&opt.scale===1)opt.videoGhost=e.target.value==='club'
+  sync()
+}
 $('soloCamera').onchange=e=>{opt.cam=+e.target.value;sync()}
 $('level').onchange=e=>{opt.level=+e.target.value;sync()}
 $('home').onclick=()=>{$('start').focus()}
@@ -171,22 +200,23 @@ $('tune').onclick=function tuning(){
     <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Отключите его, чтобы заблокировать ось.</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
     <hr>${wl?select('topKmh','Максимальная скорость',{'15':'15 км/ч','16.5':'16,5 км/ч','18':'18 км/ч'},c.topKmh):''}
     ${slider('power','Лимит газа',20,100,c.power)}
-    <p>Для первых кругов попробуйте ${wl?'35':'55'}%. Помощь с торможением включается в настройках.</p>
+    <p>${clubCar()?'На «Вираже» 65% дают темп с видео клуба. Для 11 км/ч поставьте 100%. На других трассах лимит сохраняется отдельно.':wl?'Начните с 35%. Если долго держать полный газ, мотор нагреется и тяга снизится. Отпустите газ, чтобы мотор остыл.':'Для первых кругов попробуйте 55%. Помощь с торможением включается в настройках.'}</p>
     ${slider('charge','Заряд на старте',15,100,c.charge)}
     <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
     <div class="presets"><button id="stock">Клубные</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
-  for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;saveSettings();tuning()}
+  for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;setConfig(c);tuning()}
   if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
   bind('power motor grip charge'+(wl?' frontDiff rearDiff topKmh':''),c,()=>{
     $('speedLimit').textContent=speedLabel(c)
+    setConfig(c)
   })
   $('sport').onclick=()=>{
-    opt[opt.model]={...stock(opt.model),topKmh:wl?18:specs.ldrc.maxSpeed*3.6,motor:wl?1:1.1,grip:1.35}
-    saveSettings();tuning()
+    setConfig({...stock(opt.model),topKmh:wl?18:specs.ldrc.maxSpeed*3.6,motor:wl?1:1.1,grip:1.35})
+    tuning()
     content.querySelector('details').open=true
     $('sport').scrollIntoView({block:'nearest'})
   }
-  $('stock').onclick=()=>{opt[opt.model]=stock(opt.model);saveSettings();tuning()}
+  $('stock').onclick=()=>{setConfig({...stock(opt.model),power:clubCar()?clubLimit:1});tuning()}
   $('done').onclick=back
 }
 function settings(){
@@ -199,7 +229,7 @@ function settings(){
     ${check('fps','Показывать FPS',opt.fps)}
     ${check('sound','Звук',opt.sound)}
     ${check('line','Стрелки траектории',opt.line)}
-    ${check('ghost','Тень лучшего круга в одиночном заезде',opt.ghost)}
+    ${check('ghost','Показывать тень в одиночном заезде',opt.ghost)}
     ${check('assist','Торможение перед поворотом',opt.assist)}
     </div>
     <p>Помощник снижает газ перед поворотами. Руль остаётся у вас. Для тренировки как на реальном пульте выключите помощь.</p>
@@ -207,7 +237,7 @@ function settings(){
     <button id="done" class="primary">Готово</button>`)
   function dims(){
     const t=getTrack('virage',opt.scale),b=t.bounds
-    if($('dimensions'))$('dimensions').textContent='Приближённый план. '+(b.maxX-b.minX).toFixed(2).replace('.',',')+' × '+(b.maxZ-b.minZ).toFixed(2).replace('.',',')+' м. Ширина дорожки '+Math.round(t.width*100)+' см.'
+    if($('dimensions'))$('dimensions').textContent='По фото и видео клуба. '+(b.maxX-b.minX).toFixed(2).replace('.',',')+' × '+(b.maxZ-b.minZ).toFixed(2).replace('.',',')+' м. Ширина дорожки '+Math.round(t.width*100)+' см.'
   }
   dims()
   bind('cam quality crowd loads fps sound line ghost assist'+(race?'':' scale'),opt,()=>{
@@ -236,7 +266,7 @@ function controlMenu(){
   dialog('controls','Управление',`<button id="connection"><i></i>Подключить пульт по USB</button><div class="settings">${select('controller','Способ',{auto:'Авто',mouse:'Мышь',touch:'Экранные стики',keys:'Клавиши'},opt.controller)}
     <p>В режиме «Авто» работают клавиши, геймпад и сенсорный экран.</p>
     <p><kbd>W</kbd> <kbd>S</kbd> Газ и задний ход · <kbd>A</kbd> <kbd>D</kbd> Руль<br>Можно использовать стрелки. Нажимайте коротко для лёгкого поворота. Пробел — тормоз, Shift — половина газа.</p>
-    <p><kbd>C</kbd> Камера · <kbd>R</kbd> На трассу · <kbd>B</kbd> Боксы · <kbd>Esc</kbd> Пауза<br><kbd>T</kbd> Нагрузка на колёса. Красный цвет означает скольжение.</p>
+    <p><kbd>C</kbd> Камера · <kbd>R</kbd> На трассу · <kbd>B</kbd> или <kbd>Shift</kbd> + <kbd>R</kbd> Ремонт в боксах · <kbd>Esc</kbd> Пауза<br><kbd>T</kbd> Нагрузка на колёса. Красный цвет означает скольжение.</p>
     <p>Мышью зажмите левую кнопку в любом месте трассы. Смещайте от точки нажатия в стороны для руля, вверх для газа и вниз для заднего хода. На экране используйте два стика.</p>
     ${slider('steer','Максимальный поворот руля',40,100,opt.steer)}
     </div><button class="primary" id="done">Готово</button>`)
@@ -245,11 +275,11 @@ function controlMenu(){
   $('done').onclick=back
 }
 function showRecords(){
-  const rows=records.slice().sort((a,b)=>a.time-b.time).map(r=>`<tr><td>${clean(r.track)}<br><small>${clean(r.model)} · ${clean(r.drive)} · ${clean(r.limit||'прежняя версия')}${r.help?' · помощь':''}</small></td><td>${fmt(r.time)}</td></tr>`).join('')
+  const rows=records.slice().sort((a,b)=>a.time-b.time).map(r=>`<tr><td>${clean(r.track)}${r.key?.startsWith('virage|')?' · прежняя схема':''}<br><small>${clean(r.model)} · ${clean(r.drive)} · ${clean(r.limit||'прежняя версия')}${r.help?' · помощь':''}</small></td><td>${fmt(r.time)}</td></tr>`).join('')
   dialog('records','Личные рекорды',rows?`<p>Лучшие круги на этом устройстве. Время с помощью и без неё считается раздельно.</p><table><tr><th>Трасса и машина</th><th>Круг</th></tr>${rows}</table>`:'<p>Проедьте первый полный круг. Здесь появится лучшее время для каждой трассы и машины.</p>')
 }
 function record(c){
-  const t=race.track,limit=speedLabel(c.config),key=[t.id,t.scale,c.config.model,c.config.drive,usedHelp,c.config.topKmh,c.config.power].join('|')
+  const t=race.track,limit=speedLabel(c.config),key=[t.version||t.id,t.scale,c.config.model,c.config.drive,usedHelp,c.config.topKmh,c.config.power].join('|')
   const time=c.laps[c.laps.length-1]
   const old=records.find(x=>x.key===key)
   if(old&&old.time<=time)return
@@ -306,6 +336,7 @@ function readInput(dt){
   if(!driving())return inp
   const a=opt.controller==='auto'?pad.read():inp
   inp.reset=requestReset
+  inp.pit=requestPit
   const key=(x,y)=>Number(down.has(x)||down.has(y))
   const target=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft')
   const gas=key('KeyW','ArrowUp')-key('KeyS','ArrowDown')
@@ -341,8 +372,11 @@ window.addEventListener('keydown',e=>{
   if(e.repeat)return
   if(e.code==='KeyC')camera()
   if(e.code==='KeyT'&&driving()){opt.loads=!opt.loads;saveSettings()}
-  if(e.code==='KeyR')reset()
-  if(e.code==='KeyB')requestPitStop()
+  if(e.code==='KeyR'&&!e.shiftKey)reset()
+  if(e.code==='KeyB'||(e.code==='KeyR'&&e.shiftKey)){
+    e.preventDefault()
+    requestPitStop()
+  }
   if(e.code==='Escape'||e.code==='KeyP'){e.preventDefault();pause()}
 })
 window.addEventListener('keyup',e=>down.delete(e.code))
@@ -488,21 +522,25 @@ function hud(inp){
   }
   $('place').textContent=(standings().indexOf(c)+1)+' / '+race.cars.length
   $('place').hidden=race.cars.length===1
-  $('lap').textContent=Math.min(race.laps,1+c.laps.length)+' / '+race.laps
+  $('lap').textContent=race.laps?Math.min(race.laps,1+c.laps.length)+' / '+race.laps:(1+c.laps.length)+' / ∞'
   $('time').textContent=elapsed>0?fmt(elapsed):'00.000'
   $('best').textContent=c.laps.length?fmt(Math.min(...c.laps)):'—'
   $('kmh').textContent=(c.u<-.08?'−':'')+(c.speed*3.6).toFixed(1)
   const trouble=c.broken?'Сломана серва':c.empty?'Батарея села':c.gearBroken?'Сорваны шестерни':c.shell?'Слетел кузов':''
-  $('damage').textContent=trouble||(c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление')
+  const hot=c.thermal<.995
+  $('damage').textContent=trouble||(hot?'Перегрев · сбросьте газ':c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление')
+  $('motorTemp').textContent=Math.round(c.motorTemp)+' °C'
+  $('motorHeat').classList.toggle('hot',hot)
+  $('motorHeat').firstElementChild.textContent=hot?'Тяга '+Math.round(c.thermal*100)+'%':'Мотор'
   $('volts').textContent=c.voltage.toFixed(2).replace('.',',')+' В'
   $('cells').textContent=c.config.model==='ldrc'?'1S':'2S'
   $('batteryData').textContent=(100*c.soc).toFixed(1).replace('.',',')+'%  ·  '+c.current.toFixed(2).replace('.',',')+' А'
   $('chargeBar').firstElementChild.style.width=100*c.soc+'%'
   $('battery').classList.toggle('depleted',c.empty||c.soc<.2||c.voltage/(c.config.model==='ldrc'?1:2)<3.42)
   $('pitButton').hidden=c.repair>0||(!c.damage&&!c.empty&&c.soc>=.75)
-  $('pitButton').title='В боксы (B) · '+(9+7*c.damage).toFixed(1)+' с · ремонт и новая батарея'
+  $('pitButton').title='Ремонт в боксах (B или Shift + R) · '+(9+7*c.damage).toFixed(1)+' с · ремонт и новая батарея'
   $('game').classList.toggle('pilot',opt.cam===4)
-  $('damage').style.color=c.damage>.005?'#ff9282':''
+  $('damage').style.color=c.damage>.005||hot?'#ff9282':''
   const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
   const issue=c.flipped?'Переворот':c.offTrack?'Вылет':''
   $('message').textContent=c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
@@ -567,7 +605,8 @@ async function launch(data){
     const color=(data.configs[0].model==='wltoys'&&i<2)?colors[1-i]:colors[i]
     return {...c,name:String(c.name||'Пилот').slice(0,16),color,ai:network?0:c.ai}
   })
-  race=createRace(t,cars,value(Math.round(data.laps),1,30,3))
+  const freeRun=!network&&cars.length===1&&data.laps===0
+  race=createRace(t,cars,freeRun?0:value(Math.round(data.laps),1,30,3))
   $('menu').hidden=true;$('game').hidden=false
   $('game').style.setProperty('--paint',cars[player].color)
   $('toast').hidden=true
@@ -608,11 +647,13 @@ function pauseMenu(){
   dialog('pause',network?'Меню заезда':'Пауза',`
     ${network?'<p>Сетевая гонка продолжается. Управление приостановлено.</p>':''}
     <button id="resume" class="primary">Продолжить</button>
+    ${!race.laps&&race.cars[0].laps.length?'<button id="finishPractice">Завершить тренировку</button>':''}
     <button id="pauseUSB">Подключить пульт</button><button id="pcontrols">Управление</button><button id="psettings">Настройки</button>
     ${network?'':'<button id="restart">Начать заново</button>'}
     <button id="leave">Выйти в меню</button>`)
   $('pauseUSB').onclick=usbMenu;$('resume').onclick=resume;$('pcontrols').onclick=controlMenu;$('psettings').onclick=settings
   if(!network)$('restart').onclick=solo
+  if($('finishPractice'))$('finishPractice').onclick=results
   $('leave').onclick=toMenu
 }
 function resume(){
@@ -630,7 +671,7 @@ function results(){
   }).join('')
   const place=standings().indexOf(c)+1
   dialog('results',race.cars.length===1?'Финиш!':place+' место',`
-    <p>${race.track.name} · ${models[c.config.model]} · ${race.laps} кр.</p>
+    <p>${race.track.name} · ${models[c.config.model]} · ${race.laps||c.laps.length} кр.</p>
     <h3 class="gold">Лучший круг · ${fmt(Math.min(...c.laps))}</h3>
     <table><thead><tr><th>Пилот</th><th>Лучший круг</th><th>Заезд</th></tr></thead><tbody id="standings"></tbody></table>
     <details><summary>Мои секторы · возвратов ${c.resets}</summary>
@@ -641,10 +682,10 @@ function results(){
     <button id="leave">Выйти в меню</button>`)
   $('export').onclick=()=>{
     const config=c.config
-    const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
+    const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Мотор на отсечке, °C;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
     c.laps.forEach((time,i)=>{
       const fields=[race.track.name,race.track.length.toFixed(3),models[config.model],config.drive,(ratedSpeed(config)*3.6).toFixed(1),
-        +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,i+1,
+        +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,i+1,coach.motorTemps[i].toFixed(1),
         ...coach.sectors[i].map(s=>s.toFixed(3)),time.toFixed(3)]
       lines.push(fields.join(';').replaceAll('.',','))
     })
@@ -673,7 +714,7 @@ function toMenu(stay=false){
 
 // The host simulates the entire field. Replicate only the observable state at 25 Hz.
 // Clients predict the short gap between snapshots for rendering, never for timing laps.
-const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking'.split(' ')
+const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking motorTemp thermal'.split(' ')
 function snapshot(){
   const cars=race.cars.map(c=>[
     fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
@@ -773,7 +814,9 @@ function loop(now){
   }
   const c=race.cars[player]
   if(!paused){
-    const ghost=opt.ghost&&race.cars.length===1?coach.ghost(race.time-c.lapStart):null
+    const recorded=opt.videoGhost&&race.track.id==='virage'&&race.track.scale===1&&c.config.model==='ldrc'
+    const elapsed=race.time-(recorded&&!c.laps.length?(coach.stripeTime??Infinity):c.lapStart)
+    const ghost=opt.ghost&&race.cars.length===1&&!network?(recorded?clubGhost(elapsed):coach.ghost(elapsed)):null
     renderer.render(race,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
     hud(lastInput)
     if(!countdown&&opt.sound)updateSound(c,lastInput,true)

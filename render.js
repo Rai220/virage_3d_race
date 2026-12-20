@@ -1,4 +1,5 @@
-import {clubHall,movingHall,clubCeiling} from './hall.js'
+import {buildClub} from './club.js'
+import {clubHall,movingHall,clubCeiling,clubWalls} from './hall.js'
 import {createEffects} from './effects.js'
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
 import {PilotView} from './sight.js'
@@ -59,7 +60,8 @@ void main() {
     col.rgb=mix(vec3(.13,.15,.18),signalState.y>1.5?vec3(1.,.62,.04):
       (signalState.y>.5?vec3(.07,1.,.33):vec3(1.,.06,.04)),on);
   }
-  if(tint.a>.5 && tint.a<1.5) {
+  if(tint.a==14.)col.a=5.;
+  if((tint.a>.5 && tint.a<1.5)||tint.a==14.) {
     // Pools of light from fluorescent fixtures in the club hall.
     col.rgb*=.94+.085*cos(w.x*3.5+w.z*1.6)+.07*cos(w.z*5.8-w.x*1.7);
   }
@@ -86,6 +88,15 @@ void main(){
   }else if(col.a<-.5){
     float r=length(max(abs(tex-.5)-vec2(.27,.22),vec2(0.)));
     a=.77*(1.-smoothstep(0.,.23+lift*.18,r))*(1.-lift*.76);
+  }else if(col.a>4.5){
+    // Offset the two seam directions into interlocking tabs on the foam mats.
+    vec2 grid=abs(fract(tex.yx*5.)-.5);
+    vec2 tabs=(1.-smoothstep(vec2(.161),vec2(.20),grid))*.032;
+    vec2 cuts=abs(fract(tex+tabs+.5)-.5);
+    float line=1.-smoothstep(.0009,.0032,min(cuts.x,cuts.y));
+    vec2 grainUV=fract(tex*.67);
+    float fibre=texture2D(atlas,vec2(grainUV.x*.48+.01,grainUV.y*.175+.82)).r;
+    c*=(.84+.30*fibre-.44*line*clamp(1.15-dist*.3,.3,1.));
   }else if(col.a>2.5){
     vec2 band=abs(fract(tex)-.5);
     float light=(1.-smoothstep(.08,.24,band.x))*(1.-smoothstep(.026,.106,band.y));
@@ -96,7 +107,7 @@ void main(){
     c*=texture2D(atlas,tex).rgb;
   }else if(col.a>.5){
     vec2 tile=fract(tex);
-    float grain=texture2D(atlas,vec2(tile.x*.49+.005,tile.y*.49+.505)).r;
+    float grain=texture2D(atlas,vec2(tile.x*.49+.005,tile.y*.175+.82)).r;
     float seam=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
     c*=.73+.53*grain-.13*(1.-smoothstep(.0,.003,seam))*max(0.,1.-dist*.45);
   }
@@ -160,6 +171,18 @@ function makeAtlas(gl){
     noise.data.set([55+seed%144,0,0,255],i)
   }
   ctx.putImageData(noise,0,256)
+  ctx.fillStyle='#101012';ctx.fillRect(0,256,256,64)
+  ctx.font='italic 24px Russo, Arial';ctx.textAlign='right';ctx.fillStyle='#efefea'
+  ctx.fillText('DRIVE',85,296,78)
+  ctx.textAlign='left';ctx.fillStyle='#e03833'
+  ctx.fillText('INTERACTIVE',86,296,162)
+  ctx.fillStyle='#f4f2ed';ctx.fillRect(0,320,152,98)
+  ctx.strokeStyle=ctx.fillStyle='#101f3c';ctx.lineWidth=3
+  for(const a of [.40,Math.PI+.40]){
+    ctx.beginPath();ctx.arc(76,369,43,a,a+1.89);ctx.stroke()
+  }
+  ctx.font='bold italic 40px Georgia, serif';ctx.textAlign='center'
+  ctx.fillText('Вираж',76,382,142)
   ctx.fillStyle='white';ctx.fillRect(256,256,128,128)
   ctx.fillStyle='black';ctx.font='italic 83px Russo,Arial';ctx.fillText('28',320,350)
   ctx.fillStyle='#eef1f7';ctx.fillRect(256,384,256,128)
@@ -198,7 +221,15 @@ function road(t){
       return [X-W/2+u,-.004,Z-H/2+v,shade]
     }
     const pts=[floor(x,z),floor(x+.28,z),floor(x+.28,z+.28),floor(x,z+.28)]
-    m.quad(...pts,0x5e6671,1,1,pts.map(p=>[p[0]*1.6,p[2]*1.6]))
+    m.quad(...pts,t.rails?0x88857e:0x5e6671,1,1,pts.map(p=>[p[0]*1.6,p[2]*1.6]))
+  }
+  for(let s=.16;s<t.length-.09;s+=.205){
+    const p=t.sample(s),b=t.sample(s+.039)
+    for(const k of [-1,1])line.quad(lateral(p,.022*k,.001),lateral(b,0,.001),lateral(t.sample(s+.028),0,.001),lateral(t.sample(s-.011),.022*k,.001),0xf7d557)
+  }
+  if(t.rails){
+    buildClub(m,gate,t)
+    return [m,line,gate]
   }
   for(let i=0;i<points.length;i++){
     const p=points[i],q=points[(i+1)%points.length]
@@ -224,10 +255,6 @@ function road(t){
         m.dot(x,y,z,.0075,0x404653)
       }
     }
-  }
-  for(let s=.16;s<t.length-.09;s+=.205){
-    const p=t.sample(s),b=t.sample(s+.039)
-    for(const k of [-1,1])line.quad(lateral(p,.022*k,.001),lateral(b,0,.001),lateral(t.sample(s+.028),0,.001),lateral(t.sample(s-.011),.022*k,.001),0xf7d557)
   }
   const sx=t.points[0].x
   for(let i=0;i<16;i++)for(let j=0;j<2;j++)m.box(sx+(j-.5)*w/8,0,(i-7.5)*w/8,w/8,.0008,w/8,(i+j)%2?0x1d222a:0xffffff)
@@ -480,7 +507,7 @@ export function createRenderer(canvas){
   const pilotView=new PilotView()
   const effects=createEffects(gl,program,attrs)
   const sceneView={eye:[0,0,0],forward:[0,0,0],up:[0,0,0],right:[0,0,0],lens:[0,0],overview:0,buffer:null}
-  let hallSet,hallMov,hallCeiling
+  let hallSet,hallMov,hallCeiling,clubRoom
   let radio=[],people=[]
   const pilotMeshes=[]
   const spin=new Float32Array(16),stroke=new Float32Array(4)
@@ -524,6 +551,7 @@ export function createRenderer(canvas){
     track=race.track
     ;[stage,guide,gate]=road(track).map(m=>bake(m))
     hallSet=bake(clubHall(Mesh,track))
+    clubRoom=track.rails?bake(clubWalls(Mesh,track)):null
     hallCeiling=bake(clubCeiling(Mesh,track))
     hallMov=movingHall(Mesh,track).map(p=>({...p,mesh:bake(p.mesh)}))
     effects.reset()
@@ -609,9 +637,12 @@ export function createRenderer(canvas){
     gl.uniform3f(u.eye,...eye);gl.uniform3f(u.forward,...forward)
     gl.uniform3f(u.right,...right);gl.uniform3f(u.up,...up)
     gl.uniform2f(u.lens,...lens)
+    if(clubRoom)gl.clearColor(.225,.215,.205,1)
+    else gl.clearColor(.65,.70,.76,1)
     gl.viewport(0,0,canvas.width,canvas.height)
     gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT)
     draw(stage)
+    if(clubRoom&&(cam<2||cam===4))draw(clubRoom)
     if(!low){
       draw(hallSet)
       if(cam<2||cam===4)draw(hallCeiling)
@@ -621,9 +652,10 @@ export function createRenderer(canvas){
     const lapBlink=c.laps.length&&race.time-c.lapStart<.45
     if(countdown>0)gl.uniform2f(u.signalState,4-Math.ceil(countdown),0)
     else gl.uniform2f(u.signalState,race.time<1||lapBlink?3:0,lapBlink?2:1)
-    const delta=c.x-track.points[0].x
+    const arch=track.gate||track.points[0]
+    const delta=c.x-arch.x
     // Keep the bridge out of the chase camera as the driver passes underneath.
-    if(cam!==0||Math.abs(delta)>.43||Math.abs(c.z)>.45)draw(gate)
+    if(cam!==0||Math.abs(delta)>.43||Math.abs(c.z-arch.z)>track.width*.5+.1)draw(gate)
     gl.enable(gl.BLEND);gl.depthMask(false)
     for(const car of race.cars){
       gl.uniform1f(u.lift,min(1,car.y*6))

@@ -13,7 +13,7 @@ export const specs = {
             track: .070, radius: .0125,
             mass: .2, mu: 1.03, cg: .018, accel: 8.0, steer: .45, servo: 9.2, suspension: true },
 }
-const G = 9.81, TAU = 2 * Math.PI
+const G = 9.81, TAU = 2 * Math.PI, AMBIENT = 22
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
 const approach = (x, goal, step) => x + clamp(goal - x, -step, step)
 const wrap = (s, length) => s - Math.floor(s / length) * length
@@ -46,6 +46,7 @@ export function createRace(track, configs, laps = 3) {
       x: p.x - Math.sin(p.yaw) * d, z: p.z + Math.cos(p.yaw) * d, yaw: p.yaw,
       vx: 0, vz: 0, speed: 0, u: 0, yawRate: 0, steer: 0, ax: 0, az: 0, skid: 0,
       wheels: newWheels(), duty: 0, heave: 0, heaveRate: 0, braking: 0, reverse: false,
+      motorTemp: AMBIENT, thermal: 1,
       air: null, y: 0, vy: 0, roll: 0, pitch: 0, rollRate: 0, pitchRate: 0,
       impact: 0, damage: 0, flipped: false, broken: false, offTrack: false,
       shell: null, gearBroken: false, gearPhase: 0, drift: 0, frontSkid: 0, rearSkid: 0,
@@ -87,13 +88,16 @@ function sampleSurface(c, track) {
   const b = body(c), p = track.sample(c.s)
   const co = Math.cos(c.yaw), si = Math.sin(c.yaw)
   const ct = Math.cos(c.yaw - p.yaw), st = Math.sin(c.yaw - p.yaw)
+  const rail = track.boundary?.(c.x,c.z)
+  const unit = track.rails ? track.scale : 1
   for (let i = 0; i < 4; i++) {
     const f = (i < 2 ? .5 : -.5) * b.wheelbase, r = (i % 2 ? .5 : -.5) * b.track
     const x = c.x + co*f - si*r, z = c.z + si*f + co*r
     const d = c.d + st*f + ct*r - .5*p.k*(ct*f - st*r)**2
     // A low beveled lip just inside the rail. The kerb is separate from the wall.
-    const edge = clamp(1 - (track.width/2 - Math.abs(d))/.027, 0, 1)
-    c.wheels[i].height = jointHeight(x) + jointHeight(z) + .0035*edge
+    const gap = track.rails ? rail ? rail.clearance-(x-c.x)*rail.nx-(z-c.z)*rail.nz : 1 : track.width/2-Math.abs(d)
+    const edge = clamp(1 - gap/.027, 0, 1)
+    c.wheels[i].height = jointHeight(x/unit) + jointHeight(z/unit) + .0035*edge
   }
 }
 
@@ -248,7 +252,17 @@ function timing(race, c, dt) {
     return
   }
   c.d = p.d
-  const hit = railContact(c, body(c), p, t.width)
+  let hit=0
+  if(t.boundary){
+    const wall=t.boundary(c.x,c.z)
+    if(wall){
+      // Solve against the actual barrier. Restore d in the reference-line
+      // frame afterwards, for progress, steering and overtaking.
+      const x=c.x,z=c.z
+      hit=railContact(c,body(c),{yaw:Math.atan2(-wall.nx,wall.nz),d:t.width/2-wall.clearance},t.width)
+      c.d=p.d+(c.z-z)*Math.cos(p.yaw)-(c.x-x)*Math.sin(p.yaw)
+    }
+  }else hit=railContact(c,body(c),p,t.width)
   if (hit > 0) damage(c, hit)
   if (c.offTrack) return
   c.s = p.s
@@ -293,12 +307,14 @@ function pilot(race, c, dt) {
   // The wide championship circuit permits faster lines and later braking.
   // Only change the pilot's commands. The chassis has the same limits as a human's.
   const arenaPro = track.id === 'arena' && level === 3
+  const club = track.id === 'virage' && cfg.model === 'ldrc'
   // Rear-only motor braking unloads the driven wheels. Start braking earlier
   // to avoid saturating rear grip while turning into a fast hairpin.
   const rearBrake = cfg.drive === 'rwd' && b.suspension
-  const corner = grip * (arenaPro ? (rearBrake ? .74 : .86) : [0, .21, .34, .55][level])
+  const corner = grip * (arenaPro ? (rearBrake ? .74 : .86) :
+    club ? [0, .235, .385, .55][level] : [0, .21, .34, .55][level])
   const decel = grip * (arenaPro ? (rearBrake ? .40 : .70) : [0, .24, .35, .49][level])
-  let speed = arenaPro ? max * .97 : Math.min([0, 1.18, 1.8, 3.2][level], max * .97)
+  let speed = arenaPro ? max * .97 : Math.min(club ? [0, 1.18, 1.6, 1.8][level] : [0, 1.18, 1.8, 3.2][level], max * .97)
   const horizon = c.speed * .22 + c.speed ** 2 / (2 * decel) + .23
   for (let ahead = 0; ahead < horizon; ahead += .105) {
     const curvature = Math.abs(track.sample(c.s + ahead).k)
@@ -323,9 +339,14 @@ function pilot(race, c, dt) {
     }
   }
   c.lane = approach(c.lane, lane, reaction * .45)
-  const look = clamp(.14 + (.155 + .045 * clear) * c.speed, .18, arenaPro ? .98 : .62)
+  const look = clamp(.14 + (club ? .19 : .155 + .045 * clear) * c.speed, .18, arenaPro ? .98 : .62)
   const p = track.sample(c.s + look)
   let offset = c.lane
+  // Shorter line through the club's paired hairpins, as on the recorded laps.
+  if (club && near > .55) {
+    const bend = signed(track.sample(p.s + .4).yaw - track.sample(p.s - .4).yaw)
+    offset += .016 * level * clamp(bend, -1, 1)
+  }
   if (arenaPro) {
     // Steer toward the inside of a wide turn, then unwind as the track straightens.
     // Ease off the apex line in traffic to leave room for a pass.
@@ -343,6 +364,24 @@ function pilot(race, c, dt) {
   c.command.throttle = clamp(speed / max + error * .91 + .04, 0, 1)
   c.command.brake = clamp(-error * 1.2 - .05, 0, .85)
   return c.command
+}
+
+// First-order lumped motor temperature. Estimated loss at sustained full
+// throttle: 3 W for the 2S car, 1.2 W for the 1S car. C = 10 J/K, R = 25 K/W.
+// Both figures and the fade curve are simulation parameters, not sensor data.
+function motorHeat(c, input, dt) {
+  const {pack} = c.battery
+  const gas = clamp(input.throttle || 0, -1, 1)
+  const duty = c.empty ? 0 : Math.abs(gas) * c.config.power * (gas < 0 ? .44 : 1)
+    * (1 - clamp(input.brake || 0, 0, 1))
+  // Empirical loss curve: sustained high demand plus a copper-loss term
+  // from the actual pack current. Cap the latter since the pack also powers
+  // the servo and the pack model includes large transient starting currents.
+  const amps = clamp((c.current - pack.idle) / (pack.run * c.config.motor), 0, 1.06 * duty)
+  const watts = (pack.cells === 2 ? 3 : 1.2) * (.6 * duty ** 3 + .4 * amps ** 2)
+  c.motorTemp += (AMBIENT + watts * 25 - c.motorTemp) * -Math.expm1(-dt / 250)
+  const hot = pack.cells === 2 ? clamp((c.motorTemp - 80) / 12, 0, 1) : 0
+  c.thermal = 1 - .4 * hot * hot * (3 - 2 * hot)
 }
 
 const neutral = {}
@@ -363,7 +402,11 @@ function tick(race, inputs, dt) {
       c.u * (input.throttle || 0) < -.02 ? Math.abs(input.throttle) : 0), 0, 1)
     c.reverse = !stopped && c.u < -.045
     if (!stopped && !c.y && race.track.points) sampleSurface(c, race.track)
-    stepBattery(c, stopped ? neutral : input, dt)
+    // Reduce the actual ESC command, leaving the driver's input unchanged.
+    const effective = stopped ? neutral : c.thermal === 1 ? input
+      : { throttle: (input.throttle || 0) * c.thermal, brake: input.brake, steer: input.steer }
+    stepBattery(c, effective, dt)
+    motorHeat(c, stopped ? neutral : input, dt)
     if (c.repair > 0) {
       c.repair = Math.max(0, c.repair - dt)
       if (c.inPit && c.repair === 0) {
@@ -374,7 +417,7 @@ function tick(race, inputs, dt) {
       }
       continue
     }
-    integrate(c, input, dt)
+    integrate(c, effective, dt)
   }
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i]

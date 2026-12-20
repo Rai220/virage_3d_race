@@ -16,11 +16,12 @@ const steps = [
   'Нажмите отдельный тормоз или пропустите шаг.',
   'Нажмите кнопку смены камеры.',
   'Нажмите кнопку возврата на трассу.',
-  'Нажмите кнопку паузы.'
+  'Нажмите кнопку паузы.',
+  'Нажмите кнопку ремонта в боксах или пропустите шаг.'
 ]
-const labels = ['Влево', 'Вправо', 'Газ', 'Назад', 'Тормоз', 'Камера', 'Возврат', 'Пауза']
+const labels = ['Влево', 'Вправо', 'Газ', 'Назад', 'Тормоз', 'Камера', 'Возврат', 'Пауза', 'Боксы']
 const standard = [['a0',0,-1], ['a0',0,1], ['b7',0,1], ['b6',0,1], ['b0',0,1],
-  ['b3',0,1], ['b2',0,1], ['b9',0,1]]
+  ['b3',0,1], ['b2',0,1], ['b9',0,1], ['b1',0,1]]
 const blank = () => ({steer:0, throttle:0, brake:0})
 const identity = p => JSON.stringify([p.id, p.mapping, p.axes.length, p.buttons.length])
 const nameOf = k => (k[0] === 'a' ? 'Ось ' : 'Кнопка ') + (+k.slice(1) + 1)
@@ -51,8 +52,8 @@ function sample(p, bindings, dead) {
 }
 
 export class Controls {
-  constructor({onCamera, onReset, onPause, external} = {}) {
-    this.actions = [onCamera, onReset, onPause]
+  constructor({onCamera, onReset, onPause, onPit, external} = {}) {
+    this.actions = [onCamera, onReset, onPause, onPit]
     this.external = external
     this.hid = new HIDStick(() => {
       if (this.index === 98) this.clear()
@@ -83,9 +84,11 @@ export class Controls {
     const profile = p && this.profiles[this.key]
     this.dead = profile?.dead >= 0 && profile.dead <= .3 ? Number(profile.dead) : .07
     const b = profile?.bindings
-    this.bindings = Array.isArray(b) && b.length === 8 &&
-      b.every((v,i) => (!v && i >= 4) || valid(p,v))
-      ? b : p?.mapping === 'standard' && !isPWM(p) ? standard : null
+    // Legacy calibrations predate the pit action. Never repurpose an existing channel.
+    const saved = Array.isArray(b) && b.length === 8 ? [...b,null] : b
+    this.bindings = Array.isArray(saved) && saved.length === labels.length &&
+      saved.every((v,i) => (!v && i >= 4) || valid(p,v))
+      ? saved : p?.mapping === 'standard' && !isPWM(p) ? standard : null
   }
 
   _pads() {
@@ -175,7 +178,7 @@ export class Controls {
     }
     const value = sample(p, this.bindings, this.dead)
     let pressed = 0
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < this.actions.length; i++)
       if (amount(p, this.bindings[i+5], this.dead) >= .5) pressed |= 1 << i
     const rising = pressed & ~this.previous
     this.previous = pressed
@@ -183,7 +186,7 @@ export class Controls {
       this.armed = !value.throttle && !value.brake
       return blank()
     }
-    for (let i = 0; i < 3; i++) if (rising & (1 << i)) this.actions[i]?.()
+    for (let i = 0; i < this.actions.length; i++) if (rising & (1 << i)) this.actions[i]?.()
     return this.armed ? value : blank()
   }
 
@@ -305,20 +308,20 @@ export class Controls {
     const setup = this.bindings && this.bindings !== standard
     note.textContent = message || (w ? 'После каждого движения верните управление в центр.'
       : setup ? 'Для этого устройства сохранена калибровка. Проверьте отклик.'
-      : this.bindings ? 'Левый стик — руль, RT — газ, LT — задний ход. Проверьте отклик или настройте кнопки.'
+      : this.bindings ? 'Левый стик — руль, RT — газ, LT — задний ход, B — ремонт в боксах.'
       : 'Покрутите руль и нажмите курок. Индикаторы двигаются? Начните калибровку.')
     const button = (text,role='') => `<button type="button" class="pad-${role}">${text}</button>`
     if (w) {
       const index = w.rest ? w.bindings.length + 1 : 0
       work.innerHTML = `<div class="pad-step">
-        <span>Шаг ${index+1} из ${steps.length}</span><strong>${steps[index]}</strong>
+        <span>Шаг ${w.pitOnly ? (index ? 2 : 1) : index+1} из ${w.pitOnly ? 2 : steps.length}</span><strong>${steps[index]}</strong>
         <output aria-live="polite"></output>
       </div>
       <div class="pad-actions">
         ${button('Отмена','cancel')}
         ${index ? button('Назад','back') : ''}
         ${index >= 5 ? button('Пропустить','skip') : ''}
-        ${button(index === 8 ? 'Сохранить' : index ? 'Запомнить' : 'Запомнить центр','go')}
+        ${button(index === labels.length ? 'Сохранить' : index ? 'Запомнить' : 'Запомнить центр','go')}
       </div>`
       if (index === 5) work.insertAdjacentHTML('beforeend',
         '<button type="button" class="pad-finish">Сохранить только руль и газ</button>')
@@ -327,9 +330,9 @@ export class Controls {
         const now = this._current(this._pads())
         if (!hasSignal(now) || this.wizard !== w) return
         if (action === 'back') {
-          if (w.bindings.length) w.bindings.pop()
+          if (w.bindings.length && !w.pitOnly) w.bindings.pop()
           else w.rest = null
-        } else if (action === 'finish') w.bindings.push(null,null,null,null)
+        } else if (action === 'finish') w.bindings.push(...Array(labels.length-w.bindings.length).fill(null))
         else if (!index) w.rest = snapshot(now)
         else w.bindings.push(action === 'skip' ? null : w.peak)
         w.peak = null
@@ -356,7 +359,7 @@ export class Controls {
       <div class="pad-bindings">${this.bindings ? labels.map((s,i) =>
         `<span>${s} <b>${describe(this.bindings[i])}</b></span>`).join('') : ''}</div>`
     work.innerHTML = `${this.bindings ? meters : ''}
-      <div class="pad-actions">${setup ? button('Сбросить','clear') : ''}${button('Калибровка','go')}</div>`
+      <div class="pad-actions">${setup ? button('Сбросить','clear') : ''}${this.bindings ? button('Кнопка боксов','pit') : ''}${button('Калибровка','go')}</div>`
     if (this.bindings) work.querySelector('input').oninput = e => {
       this.dead = e.target.value / 100
       work.querySelector('.pad-dead output').textContent = e.target.value + '%'
@@ -369,12 +372,14 @@ export class Controls {
       this._choose(p)
       this._show(p)
     }
-    work.querySelector('.pad-go').onclick = () => {
-      this.wizard = {rest:null, bindings:[]}
+    const calibrate = pitOnly => {
+      this.wizard = {rest:null, pitOnly, bindings:pitOnly ? this.bindings.slice(0,-1) : []}
       this.ui.querySelector('.pad-signals').open = true
       this._show(p)
       this._refresh(p)
     }
+    work.querySelector('.pad-go').onclick = () => calibrate(false)
+    if (this.bindings) work.querySelector('.pad-pit').onclick = () => calibrate(true)
   }
 
   _refresh(p) {

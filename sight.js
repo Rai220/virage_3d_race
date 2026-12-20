@@ -34,7 +34,9 @@ export class PilotView{
   }
   update(race,car,aspect,crowd,dt,first){
     const {bounds:b,length}=race.track
-    const x=(b.minX+b.maxX)*.5,home=b.maxZ+.77,height=1.50
+    const club=race.track.id==='virage'
+    const x=club?3.23*race.track.scale:(b.minX+b.maxX)*.5
+    const home=b.maxZ+(club ? .65 : .77),height=1.50
     const count=crowd?race.cars.length-1:0
     let needed=0
     for(let i=0;i<count;i++){

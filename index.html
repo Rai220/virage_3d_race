@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="lobby.css">
 <link rel="modulepreload" href="main.js">
 <link rel="modulepreload" href="tracks.js">
+<link rel="modulepreload" href="recorded.js">
 <link rel="modulepreload" href="icons.js">
 <link rel="modulepreload" href="inputs.js">
 <link rel="modulepreload" href="hid.js">
@@ -25,6 +26,7 @@
 <link rel="modulepreload" href="dynamics.js">
 <link rel="modulepreload" href="impacts.js">
 <link rel="modulepreload" href="hall.js">
+<link rel="modulepreload" href="club.js">
 <link rel="modulepreload" href="effects.js">
 <link rel="modulepreload" href="render.js">
 <link rel="modulepreload" href="sound.js">
@@ -82,10 +84,11 @@
         </button>
       </div>
       <div class="rows">
-        <div class="row"><span><i data-icon="loop"></i>Круги</span><div class="stepper"><button data-step="laps" data-inc="-1" aria-label="Меньше кругов">−</button><b id="laps"></b><button data-step="laps" data-inc="1" aria-label="Больше кругов">+</button></div></div>
+        <div class="row"><span><i data-icon="loop"></i><span id="lapsTitle">Круги</span></span><div class="stepper"><button data-step="laps" data-inc="-1" aria-label="Меньше кругов">−</button><b id="laps"></b><button data-step="laps" data-inc="1" aria-label="Больше кругов">+</button></div></div>
         <div class="row" data-if="bots"><span><i data-icon="cars"></i>Соперники</span><div class="stepper"><button data-step="bots" data-inc="-1" aria-label="Меньше соперников">−</button><b id="bots"></b><button data-step="bots" data-inc="1" aria-label="Больше соперников">+</button></div></div>
         <label class="row" data-if="bots"><span><i data-icon="level"></i>Сложность</span><select id="level"><option value="1">Новичок</option><option value="2">Любитель</option><option value="3">Профи</option></select></label>
         <label class="row" data-if="solo"><span><i data-icon="path"></i>Траектория</span><input type="checkbox" id="soloLine"></label>
+        <label class="row" data-if="solo"><span><i data-icon="clock"></i>Тень</span><select id="soloGhost"></select></label>
         <label class="row" data-if="solo"><span><i data-icon="camera"></i>Камера</span><select id="soloCamera"></select></label>
         <p data-if="net">Создайте комнату для друзей или подключитесь к заезду. Трассу и число кругов выбирает ведущий.</p>
       </div>
@@ -93,7 +96,7 @@
     </section>
   </main>
   <footer>
-    <div class="hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>Ехать</span></span><span><kbd>C</kbd> Камера</span><span><kbd>R</kbd> На трассу</span><span><kbd>B</kbd> В боксы</span><span><kbd>Esc</kbd> Пауза</span></div>
+    <div class="hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>Ехать</span></span><span><kbd>C</kbd> Камера</span><span><kbd>R</kbd> На трассу</span><span><kbd>B</kbd> Ремонт</span><span><kbd>Esc</kbd> Пауза</span></div>
     <button data-action="usb" class="device"><i data-icon="pad"></i><span id="padState">Геймпад не подключён</span></button>
   </footer>
 </div>
@@ -102,11 +105,11 @@
   <div id="cockpit" hidden><div id="dash"></div><div id="wheel"></div></div>
   <div class="hud">
     <div id="stats"><div id="place"></div><div><small>Круг</small><b id="lap"></b></div><div><small>Время круга</small><b id="time"></b></div><div id="bestCell"><small>Лучший</small><b id="best"></b></div></div>
-    <div class="gameTools"><button data-action="pit" id="pitButton" hidden title="В боксы (B)" aria-label="В боксы"><i data-icon="pit"></i><span>Боксы</span></button><button data-action="reset" title="Вернуться на трассу (R)" aria-label="На трассу"><i data-icon="reset"></i></button><button data-action="camera" title="Камера (C)" aria-label="Камера"><i data-icon="camera"></i></button><button data-action="pause" title="Пауза (Esc)" aria-label="Пауза"><i data-icon="pause"></i></button></div>
+    <div class="gameTools"><button data-action="pit" id="pitButton" hidden title="Ремонт в боксах (B или Shift + R)" aria-label="Ремонт в боксах" aria-keyshortcuts="B Shift+R"><i data-icon="pit"></i><span>Боксы</span><kbd>B</kbd></button><button data-action="reset" title="Вернуться на трассу (R)" aria-label="На трассу"><i data-icon="reset"></i></button><button data-action="camera" title="Камера (C)" aria-label="Камера"><i data-icon="camera"></i></button><button data-action="pause" title="Пауза (Esc)" aria-label="Пауза"><i data-icon="pause"></i></button></div>
     <canvas id="axleChart" width="320" height="276" aria-label="Нагрузка и скольжение четырёх колёс" hidden></canvas>
     <div id="map"><canvas width="396" height="246"></canvas></div>
     <div id="message"></div><div id="count"></div>
-    <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div></div>
+    <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div><div id="motorHeat"><span>Мотор</span><strong id="motorTemp"></strong></div></div>
     <div id="speed"><div><span id="kmh"></span> км/ч</div><div id="damage"></div></div>
     <div id="telemetry"><div><span id="steering"></span></div><div><span id="pedal"></span></div></div>
     <div id="fpsReadout"></div>

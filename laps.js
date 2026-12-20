@@ -2,6 +2,8 @@
 export class LapCoach {
   constructor() {
     this.sectors=[]
+    this.motorTemps=[]
+    this.stripeTime=null
     this.start()
     this.best=Infinity
     this.frames=[]
@@ -18,6 +20,12 @@ export class LapCoach {
     const finished=car.laps.length>n
     const elapsed=finished?car.laps[n]:race.time-car.lapStart
     const s=car.progress-length*n
+    // A reference lap from the club is a flying lap. Match the first
+    // crossing even if the trainee waits on the grid after the signal.
+    if(n===0&&this.stripeTime===null&&s>=0){
+      const fraction=s===this.distance?1:-this.distance/(s-this.distance)
+      this.stripeTime=this.lastTime+(elapsed-this.lastTime)*fraction
+    }
     for(let i=this.splits.length+1;i<=2&&s>=length*i/3;i++){
       const fraction=(length*i/3-this.distance)/(s-this.distance)
       this.splits.push(this.lastTime+(elapsed-this.lastTime)*fraction)
@@ -30,6 +38,7 @@ export class LapCoach {
     if(!finished)return
     const [a,b]=this.splits
     this.sectors.push([a,b-a,elapsed-b])
+    this.motorTemps.push(car.motorTemp)
     if(elapsed<this.best && this.path.length<3600){
       this.best=elapsed
       this.frames=this.path

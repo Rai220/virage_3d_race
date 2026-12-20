@@ -156,6 +156,7 @@ def check(page):
             "impacts.js",
             "dynamics.js",
             "hall.js",
+            "club.js",
             "effects.js",
             "tracks.js",
             "pilot.js",

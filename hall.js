@@ -1,5 +1,5 @@
 // Unit = one metre. All props stay beyond the course, facing inwards.
-// One static batch plus three rigid transforms. No per-frame mesh edits.
+// Visitors are represented only by live drivers in the driver camera.
 const {sin,cos,PI}=Math
 const steel=0x8998a7, charcoal=0x202733, ink=0x141924, white=0xe6ecf2
 const amber=0xf5b62b, red=0xd2413d, blue=0x2268bb, graphite=0x384459
@@ -7,11 +7,7 @@ const amber=0xf5b62b, red=0xd2413d, blue=0x2268bb, graphite=0x384459
 function positions({bounds:{minX:a,maxX:b,minZ:z,maxZ:e}}){
   const x=(a+b)*.5, span=Math.min(1.65,Math.max(1.178,(b-a)*.34))
   const benches=[x-span,x+span]
-  const pair=[
-    {x:x-.255,z:z-.62,scale:.83,skin:0xd69872,hair:0x462d27,team:blue,cap:amber,side:1},
-    {x:x+.255,z:z-.64,scale:.765,skin:0xeca983,hair:0x34272b,team:red,cap:ink,side:-1}
-  ]
-  return {benches,pair,fan:[benches[1]+.41,1.025,z-.53],a,b,z,e}
+  return {benches,fan:[benches[1]+.41,1.025,z-.53],a,b,z,e}
 }
 
 // Elliptical sections with a baked overhead light.
@@ -41,79 +37,20 @@ function segment(m,a,b,r,s,color){
 
 // Match the carpet's UVs. Shade is baked into the vertices, including
 // contact under each foot, so no transparency pass or texture is needed.
-function footShade(m,x,z,w,d,sx,sz){
+function footShade(m,x,z,w,d,sx,sz,color=0x5e6671,wallDistance=.4){
   const soft=a=>Math.min(1,Math.max(0,a))
   const vertex=(i,j)=>{
     const u=w*(i/6-1),v=d*(j/5-1)
     const fade=soft(1-(u/w)**4)*soft(1-(v/d)**4)
     const near=((Math.abs(u)-sx)/(.20*w))**2+((Math.abs(v)-sz)/(.35*d))**2
     const dim=1-fade*(.41+.66*Math.exp(-near))
-    const depth=sz===0?1:soft(.97+1.25*(sx<.25?-u:v))
+    const depth=soft(.52+1.25*(wallDistance+(sx<.25?-u:v)))
     return [x+u,-.002,z+v,Math.max(.18,dim)*depth]
   }
   for(let i=0;i<12;i++)for(let j=0;j<10;j++){
     const points=[vertex(i,j),vertex(i+1,j),vertex(i+1,j+1),vertex(i,j+1)]
-    m.quad(...points,0x5e6671,1,1,points.map(p=>[p[0]*1.6,p[2]*1.6]))
+    m.quad(...points,color,1,1,points.map(p=>[p[0]*1.6,p[2]*1.6]))
   }
-}
-function visitor(m,{x,z,scale:k,skin,team,cap,side}){
-  const p=(dx,y,dz)=>[x+dx*k,y*k,z+dz*k]
-  const box=(a,b,c,w,h,d,t)=>m.box(...p(a,b,c),w*k,h*k,d*k,t)
-  const band=(rows,t,n)=>loft(m,rows.map(([a,b,c,w,d])=>[...p(a,b,c),w*k,d*k]),t,n)
-  footShade(m,x,z+.03,.219,.194,k*.105,0)
-  for(const j of [-1,1]){
-    const u=j*.105
-    band([[u,.045,0,.054,.062],[u,.32,.015,.065,.07],[j*.079,.673,0,.082,.089]],graphite)
-    band([[u,.003,.046,.076,.143],[u,.027,.046,.076,.143]],white,12)
-    band([[u,.026,.046,.075,.143],[u,.069,.041,.072,.13],[u,.102,-.008,.055,.082],[u,.104,0,0,0]],ink)
-    box(u,.076,.115,.065,.007,.018,white)
-    box(u,.085,.087,.062,.008,.016,white)
-    band([[u,.087,0,.059,.069],[u,.12,0,.06,.071]],charcoal)
-  }
-  band([[0,.576,0,.137,.09],[0,.645,0,.17,.109],[0,.675,0,.165,.113]],graphite,10)
-  band([[0,.695,0,.168,.111],[0,.8,0,.155,.114],[.02*side,1.08,.04,.198,.117],[.02*side,1.14,.045,.161,.102],[0,1.18,.056,.068,.071]],team,10)
-  band([[0,.635,0,.171,.114],[0,.70,0,.173,.113]],ink,10)
-  band([[0,1.15,.053,.061,.056],[0,1.25,.075,.061,.059]],skin)
-  band([[0,1.14,.046,.106,.088],[0,1.18,.054,.073,.072]],ink)
-  m.quad(p(-.007,.69,.115),p(.007,.69,.115),p(.007,1.143,.164),p(-.007,1.143,.164),ink)
-  // Small race number bib on the jacket.
-  const tag=(a,b)=>p(a,b,.17+.1*a)
-  m.label(tag(-.119,1.087),tag(-.028,1.087),tag(-.028,1.014),tag(-.119,1.014),side>0?257:341,385,82,62)
-  for(const j of [-1,1]){
-    const a=p(j*.145+.02*side,1.095,.045),b=p(j*.213,.863,.13)
-    const c=p(j*.069,.89,.293),d=p(j*.106,.885,.253)
-    const shoulder=j*.145+.02*side
-    band([[shoulder,1.034,.045,.068,.071],[shoulder,1.091,.045,.077,.077],[shoulder,1.147,.045,.042,.043],[shoulder,1.16,.045,0,0]],team)
-    band([[j*.213,.81,.13,0,0],[j*.213,.838,.13,.055,.057],[j*.213,.877,.13,.057,.058],[j*.213,.905,.13,0,0]],team)
-    segment(m,a,b,.073*k,.054*k,team)
-    segment(m,b,d,.058*k,.045*k,team)
-    segment(m,p(j*.141,.878,.212),p(j*.126,.881,.23),.052*k,.051*k,white)
-    segment(m,d,c,.047*k,.041*k,ink)
-    band([[j*.065,.848,.295,.034,.044],[j*.065,.90,.30,.043,.045],[j*.065,.941,.304,0,0]],skin)
-  }
-  // A pistol-grip radio with its wheel and aerial.
-  box(0,.836,.307,.06,.139,.071,ink)
-  box(0,.923,.308,.133,.075,.099,charcoal)
-  box(.068,.92,.308,.024,.064,.061,steel)
-  box(-.02,.996,.333,.014,.105,.014,ink)
-  box(0,.947,.358,.115,.009,.004,amber)
-}
-
-function head(m,{scale:k,skin,hair,cap}){
-  const band=(rows,c)=>loft(m,rows.map(a=>a.map(v=>v*k)),c,10)
-  band([[0,-.015,.023,.043,.047],[0,.022,.018,.077,.083],[0,.09,.008,.102,.106],[0,.137,0,.104,.107],[0,.21,0,.065,.061]],skin)
-  band([[0,.026,-.05,.078,.061],[0,.134,-.035,.108,.097],[0,.17,-.02,.099,.097]],hair)
-  for(const j of [-1,1]){
-    m.box(j*.038*k,.082*k,.105*k,.014*k,.016*k,.01*k,hair)
-    m.box(j*.038*k,.109*k,.104*k,.028*k,.006*k,.007*k,hair)
-    m.box(j*.096*k,.062*k,0,.027*k,.047*k,.033*k,skin)
-  }
-  m.box(0,.059*k,.113*k,.018*k,.017*k,.012*k,skin)
-  m.box(0,.032*k,.105*k,.036*k,.006*k,.004*k,0x8b4b38)
-  band([[0,.137,-.01,.117,.122],[0,.198,-.009,.109,.118],[0,.236,-.019,.082,.083],[0,.252,-.013,0,0]],cap)
-  band([[0,.141,.105,.113,.082],[0,.153,.105,.114,.082],[0,.153,.105,0,0]],cap)
-  m.box(0,.16*k,.105*k,.049*k,.031*k,.008*k,white)
-  m.box(0,.17*k,.11*k,.042*k,.012*k,.005*k,ink)
 }
 function mini(m,x,y,z,color){
   const b=(u,h,v,w,d,l,c)=>m.box(x+u,y+h,z+v,w,d,l,c)
@@ -230,10 +167,11 @@ function trolley(m,x,z){
 }
 
 export function clubHall(Mesh,track){
-  const m=new Mesh(), {benches,pair,fan,a,b,z,e}=positions(track)
+  const m=new Mesh()
+  if(track.id==='virage')return virageRoom(m,track)
+  const {benches,fan,a,b,z,e}=positions(track)
   bench(m,benches[0],z-.601,amber,false)
   bench(m,benches[1],z-.601,blue,true)
-  for(const person of pair)visitor(m,person)
   cage(m,fan)
   trolley(m,b+.60,(e+z)/2)
 
@@ -250,15 +188,10 @@ export function clubHall(Mesh,track){
 }
 
 export function movingHall(Mesh,track){
-  const {pair,fan}=positions(track), spinner=new Mesh()
+  if(track.id==='virage')return []
+  const {fan}=positions(track), spinner=new Mesh()
   rotor(spinner)
-  const parts=[{mesh:spinner,pose:time=>[...fan,0,time*9,0]}]
-  for(const person of pair){
-    const mesh=new Mesh(),{x,z,scale:k,side}=person
-    head(mesh,person)
-    parts.push({mesh,pose:time=>[x,k*1.19,z+k*.088,-side*.32+.29*sin(time*1.62+side),0,.37+.06*cos(time*1.93+side)]})
-  }
-  return parts
+  return [{mesh:spinner,pose:time=>[...fan,0,time*9,0]}]
 }
 
 // Omit this mesh for cameras above the roof (overhead and grandstand).
@@ -281,5 +214,248 @@ export function clubCeiling(Mesh,track){
     }
   }
   for(let j=1;j<nz;j++)m.box((a+b)/2,2.716,c+(d-c)*j/nz,b-a,.035,.045,0x8d9bad)
+  return m
+}
+
+// Club layout. A pilot faces -Z. The model rack is on the right (+X),
+// the white block wall is opposite the drivers and the doorway behind them.
+// Keep enclosure separate so the two overhead cameras can see over it.
+function roomBounds(track){
+  const {minX,maxX,minZ,maxZ}=track.bounds
+  const length=maxX-minX,depth=maxZ-minZ
+  return {
+    left:minX-.67,right:maxX+.965,far:minZ-.41,near:maxZ+.97,
+    doorX:maxX-Math.min(.78,length*.23),doorHalf:Math.min(.87,length*.27),
+    shelf:minZ+depth*.56, bridge:minZ+Math.min(1.27,depth*.42),
+  }
+}
+const concrete=0xeee9df, trim=0x898885, darkWall=0x383638, carpet=0x88857e
+function outlet(m,x,z,side){
+  for(const j of [-1,1]){
+    m.box(x+j*.011,0,z,.014,.257,.016,ink)
+    m.box(x+j*.038,.24,z+.01*side,.071,.073,.05,0xdddcd5)
+    m.box(x+j*.038,.25,z+.038*side,.05,.05,.01,0x888985)
+  }
+}
+export function clubWalls(Mesh,track){
+  const m=new Mesh()
+  if(track.id!=='virage')return m
+  const {left:a,right:b,far:z,near:e,doorX:x,doorHalf:h,shelf}=roomBounds(track)
+  const width=b-a,depth=e-z
+  const end=b-.83
+  const back=(x1,x2,y1,y2,col,offset=0)=>m.quad(
+    [x1,y1,z+offset,.82],[x2,y1,z+offset,.79],[x2,y2,z+offset,1],[x1,y2,z+offset,.99],col)
+  // Painted concrete joints. Warm, low-contrast divisions stay behind the racing surface.
+  back(a,b,-.02,2.78,darkWall)
+  back(a+.19,end,-.01,2.78,concrete,.004)
+  for(let i=0;i<13;i++){
+    const y=.17+i*.21
+    back(a+.19,end,y,y+.005,0xd8d4cb,.006)
+    for(let u=a+.26+i%2*.295;u<end-.04;u+=.59)back(u,u+.003,y,y+.21,0xe0dccf,.006)
+  }
+  m.box((a+b)/2,-.006,z+.017,width,.077,.021,trim)
+  outlet(m,end+.30,z+.027,1)
+  m.box(end+.49,-.006,z+.084,.197,2.8,.16,darkWall)
+  // Dark side walls and recessed navy storage area.
+  for(const k of [-1,1]){
+    const side=k<0?a:b
+    m.quad([side,-.02,z,.69],[side,-.02,e,.79],[side,2.78,e,1],[side,2.78,z,.95],darkWall)
+    m.box(side-k*.014,-.006,(e+z)/2,.027,.076,depth,trim)
+  }
+  const storageEnd=shelf+.51
+  const folds=24
+  for(let i=0;i<folds;i++){
+    const v=z+.2+(storageEnd-z-.2)*i/folds,w=z+.2+(storageEnd-z-.2)*(i+1)/folds
+    m.quad([b-.036,0,v,.68],[b-.036,0,w,.64],[b-.036,2.74,w,1],[b-.036,2.74,v,.96],i%2?0x13182b:0x171e33)
+  }
+  // Opening and jambs, with a shallow lit strip of corridor instead of a flat black rectangle.
+  const doorL=x-h,doorR=x+h
+  for(const [l,r] of [[a,doorL],[doorR,b]]){
+    m.box((l+r)/2,-.02,e,r-l,2.8,.059,darkWall)
+    m.box((l+r)/2,-.006,e-.04,r-l,.076,.026,trim)
+  }
+  m.box(x,2.14,e,2*h,.64,.059,darkWall)
+  m.box(x,-.012,e+.215,2*h,.009,.65,0xd2cfc5)
+  m.box(x,0,e+.515,2*h,2.18,.045,0xc2c9d3)
+  m.box(x+.08,0,e+.48,h*.91,2.08,.05,0x1a3962)
+  for(const u of [doorL,doorR]){
+    m.box(u,0,e+.203,.045,2.14,.604,0xb9b9b8)
+    m.box(u,0,e-.038,.037,2.154,.037,0x6f7275)
+  }
+  m.box(x,2.12,e-.038,2*h+.035,.037,.036,0x777b7e)
+  outlet(m,doorL-.49,e-.052,-1)
+  // Small power box at the room's left edge, visible on the approach to the arch.
+  m.box(a+.021,.243,z+.71,.042,.076,.14,0xe1ded3)
+  m.box(a+.014,0,z+.71,.024,.245,.023,ink)
+  return m
+}
+
+function pole(m,x,z,dx,dz,height){
+  // Striped practice poles leaning against the back of the storage recess.
+  for(let i=0;i<11;i++){
+    const point=j=>[x+dx*j/11,.104+height*j/11,z+dz*j/11]
+    segment(m,point(i),point(i+1),.013,.013,i%2?white:0xd63326)
+  }
+}
+function cone(m,x,z){
+  const orange=0xf24114
+  m.box(x,-.003,z,.205,.016,.205,orange)
+  const part=(low,high,r,s,color)=>loft(m,[[x,low,z,r,r],[x,high,z,s,s]],color,12)
+  part(.012,.135,.091,.055,orange)
+  part(.135,.186,.055,.04,white)
+  part(.186,.259,.04,.018,orange)
+}
+function extinguisher(m,x,z){
+  loft(m,[[x,0,z,.064,.064],[x,.032,z,.073,.073],[x,.374,z,.073,.073],
+    [x,.408,z,.036,.036],[x,.415,z,.011,.011]],0xc72a24,12)
+  m.box(x,.404,z,.055,.04,.045,ink)
+  m.box(x,.439,z-.026,.028,.017,.15,red)
+  segment(m,[x-.02,.424,z-.02],[x-.077,.409,z-.044],.008,.009,ink)
+  segment(m,[x-.077,.409,z-.044],[x-.084,.204,z-.044],.009,.01,ink)
+}
+// The narrow grass-covered bridge is a stored obstacle, outside the circuit.
+function grassBridge(m,x,z){
+  const top=.237, half=.321, edge=.957, w=.124
+  footShade(m,x,z,.185,.966,.112,.276,carpet,.798)
+  for(const [a,b,h,k] of [[-edge,-half,.006,top],[-half,half,top,top],[half,edge,top,.006]]){
+    const p=(v,y,d)=>[x+d,y,z+v]
+    m.quad(p(a,h,-w),p(a,h,w),p(b,k,w),p(b,k,-w),0x639327,1,1,
+      [[0,0],[.5,0],[.5,1],[0,1]])
+    m.quad(p(a,h-.014,-w),p(a,h-.014,w),p(b,k-.014,w),p(b,k-.014,-w),0x323332)
+    for(const side of [-1,1]){
+      const d=w*side
+      m.quad(p(a,h,d),p(b,k,d),p(b,k-.014,d),p(a,h-.014,d),0xd6d9d3)
+      if(h!==k)segment(m,p(a,h-.011,d*.96),p(b,k-.011,d*.96),.011,.011,0xaeaead)
+    }
+  }
+  m.box(x+w,top,z,.013,.019,2*half,0x20a7bd)
+  for(const j of [-1,1]){
+    const u=z+j*.273
+    m.box(x,0,u,2*w+.034,.013,.056,0xd9ad24)
+    for(const side of [-1,1])for(let i=0;i<7;i++){
+      m.box(x+side*.106,.013+i*.03,u,.017,.03,.017,i%2?white:0xd82e25)
+    }
+  }
+  const y=top-.049
+  m.box(x-w-.005,y,z,.014,.052,2*half,0xffc136)
+  for(let i=0;i<6;i++){
+    const u=z-half+.012+i*.104
+    const at=(d,h)=>[x-w-.013,y+h,u+d]
+    m.quad(at(0,0),at(.048,0),at(.083,.052),at(.035,.052),0x141313)
+  }
+}
+
+// The larger models sit nose-out on the steel rack, behind the 1:28 course.
+function displayCar(m,x,y,z,color,truck=false,sideView=false){
+  const point=(a,b,c)=>sideView?[x+c,y+b,z-a]:[x+a,y+b,z+c]
+  const r=truck?.042:.029, h=truck?.102:.069, w=.083
+  const profile=[[-.17,h-.016,.075],[-.14,h,.083],[-.088,h+.004,w],
+    [-.032,h+.054,.065],[.071,h+.052,.066],[.133,h,w],[.166,h-.002,.08]]
+  // Compact body with a raked screen and contrasting roof.
+  for(let i=0;i<profile.length-1;i++){
+    const [a,b,c]=profile[i],[d,e,f]=profile[i+1]
+    const glass=i===2||i===4
+    m.quad(point(a,b,-c),point(a,b,c),point(d,e,f),point(d,e,-f),glass?0x293749:color,i===0?.73:1)
+    for(const j of [-1,1]){
+      const p=point(a,b,c*j),q=point(d,e,f*j)
+      const s=point(a,Math.min(h,b),w*j),t=point(d,Math.min(h,e),w*j)
+      if(i>=2&&i<=4)m.quad(p,q,t,s,0x182332,.86)
+      m.quad(s,t,point(d,r*.54,w*j),point(a,r*.54,w*j),color,j<0?.74:.82)
+    }
+  }
+  const bumper=(x,w,b,c,hue)=>m.quad(point(x,b,-w),point(x,b,w),point(x,c,w),point(x,c,-w),hue)
+  bumper(-.17,.082,r*.54,h-.016,color)
+  bumper(.166,.081,r*.54,h-.003,color)
+  bumper(-.171,.049,r*.54+.004,h-.021,0x151923)
+  bumper(-.172,.018,r*.54+.007,r*.54+.016,0xcbd2d4)
+  for(const s of [-1,1]){
+    m.quad(point(-.172,h-.035,.047*s),point(-.172,h-.035,.079*s),
+      point(-.172,h-.019,.075*s),point(-.172,h-.019,.039*s),0xf5eed8)
+    m.quad(point(-.141,h+.001,.053*s),point(-.141,h+.001,.032*s),
+      point(-.088,h+.005,.019*s),point(-.088,h+.005,.036*s),truck?ink:white)
+    for(const j of [-1,1]){
+      const a=j*.103
+      const ring=(i,R,t=.012)=>point(a+R*cos(i*PI/4),r+R*sin(i*PI/4),s*(w+t))
+      for(let i=0;i<8;i++){
+        m.quad(ring(i,r),ring(i+1,r),ring(i+1,r,-.018),ring(i,r,-.018),0x171921,.8+.2*sin(i*PI/4))
+        if(!(i%2)){
+          m.quad(ring(i,r),ring(i+1,r),ring(i+2,r),ring(i,0),0x13141a)
+          m.quad(ring(i,r*.47,.013),ring(i+1,r*.47,.013),ring(i+2,r*.47,.013),ring(i,0,.013),truck?0xb23320:steel)
+        }
+      }
+    }
+  }
+  if(!truck)m.box(...point(.143,h-.001,0),.024,.008,.17,graphite)
+}
+
+function rack(m,x,z){
+  const frame=0xd8d6cb
+  const box=(u,v,w,a,b,c,col)=>m.box(x+u,v,z+w,a,b,c,col)
+  footShade(m,x,z,.229,.534,.182,.47,carpet,.303)
+  for(const i of [-1,1])for(const j of [-1,1]){
+    box(i*.185,-.004,j*.466,.028,1.876,.027,frame)
+    if(i<0)for(let k=0;k<30;k++){
+      const y=.022+.061*k
+      m.quad([x-.201,y,z+j*.466-.004],[x-.201,y,z+j*.466+.004],
+        [x-.201,y+.011,z+j*.466+.004],[x-.201,y+.011,z+j*.466-.004],0x4d545d)
+    }
+  }
+  box(.176,.028,0,.022,1.8,.916,0x111426)
+  const rows=[[0x1c242a,0x317ccd,0xdc4027,0x292f37],
+    [0xe4ae32,0xc6372b,0x241e2b,white],[0xf6b635,white,0xfdb12e,0x277caa]]
+  for(let k=0;k<7;k++){
+    const y=.035+k*.294
+    box(0,y,0,.388,.022,.93,frame)
+    if(k<3)for(let j=0;j<4;j++)displayCar(m,x-.006,y+.022,z+(j-1.5)*.218,rows[k][j],k===2)
+    if(k===3||k===4)for(let j=0;j<3;j++){
+      const p=(j-1)*.288
+      box(0,y+.022,p,.308,.15,.262,j===1?0x4f6277:0x272d38)
+      box(0,y+.164,p,.323,.025,.27,0x75818f)
+      box(-.155,y+.097,p,.004,.035,.112,0xe1e1da)
+    }
+    if(k===5)for(let j=0;j<4;j++){
+      const p=(j-1.5)*.205
+      box(-.028,y+.022,p,.284,.138,.174,0x202734)
+      box(-.17,y+.13,p,.011,.017,.173,j===1?amber:red)
+    }
+  }
+}
+
+function virageRoom(m,track){
+  const {maxX:b,minZ:z,maxZ:e,minX:a}=track.bounds
+  const {shelf,bridge,left,far}=roomBounds(track)
+  rack(m,b+.697,shelf)
+  grassBridge(m,b+.202,bridge)
+  displayCar(m,b+.208,0,bridge,0xd33a1c,true,true)
+  cone(m,b+.502,z+.117)
+  pole(m,b+.502,z+.117,.16,-.17,1.486)
+  cone(m,b+.688,z+.59)
+  pole(m,b+.688,z+.59,.035,-.389,1.106)
+  extinguisher(m,b+.734,z+.293)
+  for(const dx of [0,.09,.181])segment(m,[b+.437+dx,0,z+.366],[b+.824,1.19,z+.412],.017,.013,ink)
+  // Stacked storage tubs and the wall cabinet at the doorway end.
+  const tubs=shelf+.615
+  for(let i=0;i<3;i++){
+    m.box(b+.634,i*.154,tubs,.293,.131,.25,i===1?0x688b77:0x8b9396)
+    m.box(b+.634,i*.154+.126,tubs,.307,.027,.263,0xc3c6bf)
+  }
+  m.box(b+.791,.315,tubs+.265,.305,.887,.30,0xd2cebd)
+  m.box(b+.63,.323,tubs+.265,.019,.873,.283,0xe0dccc)
+  m.box(b+.615,.76,tubs+.356,.012,.05,.011,0x697078)
+  // Low white practice frame and loose foam markers in the opposite corner.
+  const f=left+.367
+  for(const k of [-1,1]){
+    m.box(f,0,e-.57+k*.268,.302,.02,.022,white)
+    m.box(f,.015,e-.57+k*.268,.021,.449,.021,white)
+  }
+  m.box(f,.459,e-.57,.021,.021,.554,white)
+  for(let i=0;i<5;i++){
+    const start=[a-.275-.046*i,.024,e-.932-.127*i]
+    const finish=[a-.345-.036*i,.023,e-1.47-.083*i]
+    segment(m,start,finish,.027,.027,i===1||i===4?0x2d59bc:0xe4433c)
+  }
+  // Short segmented spare barriers placed against the white wall.
+  const n=Math.floor((b-a)*.68/.067)
+  for(let j=0;j<n;j++)m.box(a+.067*j,.002,far+.054,.067,.033,.036,j%2?0xd6403c:white)
   return m
 }
