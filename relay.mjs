@@ -1,7 +1,8 @@
-// Optional club LAN server. Node.js 22+, no packages, no persistence.
+// Shared LAN / internet relay. Node.js 22+, no packages, one process for all rooms.
 import {createServer} from 'node:http'
-import {createHash, randomInt} from 'node:crypto'
+import {createHash, randomInt, randomBytes} from 'node:crypto'
 import {readFile, realpath} from 'node:fs/promises'
+import {isIP} from 'node:net'
 import {networkInterfaces} from 'node:os'
 import {extname, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -41,14 +42,20 @@ function wire(socket, head, onMessage, onDrop) {
   let count = 0, since = Date.now(), live = true
   function frame(op, body) {
     if (body.length > MAX || socket.destroyed || socket.writableEnded) return
-    if (socket.writableLength > 512 * 1024) return socket.destroy()
+    if (socket.writableLength > 128 * 1024) return socket.destroy()
     const header = body.length < 126 ? Buffer.from([128 | op, body.length])
       : Buffer.from([128 | op, 126, body.length >> 8, body.length & 255])
     socket.write(Buffer.concat([header, body]))
   }
   const peer = {
-    send: msg => frame(1, Buffer.from(JSON.stringify(msg))),
+    send(msg, encoded) {
+      // Drop superseded positions instead of accumulating a long steering delay.
+      if (socket.writableLength > 32768 && msg.data?.t === 'state') return
+      frame(1, encoded || Buffer.from(JSON.stringify(msg)))
+    },
     stop(reason) {
+      if (peer.stopped) return
+      peer.stopped = true
       if (reason) peer.send({t: 'error', reason})
       frame(8, Buffer.alloc(0))
       socket.end()
@@ -61,6 +68,7 @@ function wire(socket, head, onMessage, onDrop) {
     }
   }
   function read(chunk) {
+    if (peer.stopped) return
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
     while (buf.length >= 2) {
       const fin = buf[0] & 128, op = buf[0] & 15
@@ -90,90 +98,229 @@ function wire(socket, head, onMessage, onDrop) {
       let msg
       try { msg = JSON.parse(Buffer.concat(parts, bytes).toString('utf8')) } catch { return socket.destroy() }
       parts = []
+      const size = bytes
       bytes = 0
       if (!msg || typeof msg !== 'object') return socket.destroy()
       // A packet that cannot be forwarded must not take the other rooms down.
-      try { onMessage(peer, msg) } catch { return socket.destroy() }
-      if (socket.destroyed || socket.writableEnded) return
+      try { onMessage(peer, msg, size) } catch { return socket.destroy() }
+      if (peer.stopped || socket.destroyed || socket.writableEnded) return
     }
   }
   socket.on('close', () => onDrop(peer))
   socket.on('end', () => socket.end())
-  socket.on('error', () => socket.destroy())
   socket.on('data', read)
   if (head.length) queueMicrotask(() => read(head))
   return peer
 }
 
-export function createRelay({origins = []} = {}) {
-  const server = createServer(serve)
-  const rooms = new Map(), clients = new Set()
+// Public mode is opt-in. The origin is a browser restriction, not an identity.
+// The rightmost proxy hop must be appended by a trusted, non-bypassable proxy.
+function clientAddress(req, trustProxy) {
+  const ip = trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()
+  return ip && isIP(ip) ? ip : req.socket.remoteAddress
+}
+
+export function createRelay({
+  origins = [], publicMode = false, handler, board, trustProxy = false,
+  resumeMs = 20000, idleMs = 10 * 60000, maxRoomMs = 3 * 3600000
+} = {}) {
+  if (publicMode && !origins.length) throw Error('Specify trusted origins in public mode.')
+  const server = createServer(handler || (publicMode ? (_, res) => res.writeHead(404).end() : serve))
+  const rooms = new Map(), clients = new Set(), limits = new Map()
   const heartbeat = setInterval(() => {
     for (const client of clients) client.ping()
-  }, 15000)
+    const now = Date.now()
+    for (const [key, limit] of limits) if (now >= limit.until) limits.delete(key)
+  }, 10000)
   heartbeat.unref()
   server.on('close', () => clearInterval(heartbeat))
 
-  function message(client, msg) {
-    if (!client.room) {
-      clearTimeout(client.timer)
-      if (msg.t === 'host') {
-        let code
-        do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
-        client.room = {code, host: client, guests: new Map(), seq: 0}
-        rooms.set(code, client.room)
-        client.id = HOST
-        return client.send({t: 'welcome', id: HOST, code})
-      }
+  function allowed(ip, action, max) {
+    if (!publicMode) return true
+    const key = action + ':' + ip
+    const now = Date.now()
+    let bucket = limits.get(key)
+    if (!bucket || now >= bucket.until) {
+      if (limits.size >= 8192) return false
+      limits.set(key, bucket = {count: 0, until: now + 60000})
+    }
+    return ++bucket.count <= max
+  }
+
+  function active(room) {
+    if (publicMode) room.last = Date.now()
+  }
+  function expire(room) {
+    const now = Date.now()
+    const left = Math.min(room.until - now, room.last + idleMs - now)
+    if (left <= 0) return remove(room.host, 'Срок комнаты истёк. Создайте новую.')
+    room.timer = setTimeout(() => expire(room), left)
+    room.timer.unref()
+  }
+  function attach(seat, client) {
+    clearTimeout(seat.timeout)
+    // A suspended mobile connection may still be half-open at the proxy.
+    const previous = seat.socket
+    seat.socket = client
+    client.seat = seat
+    previous?.stop()
+    const {id, room, token} = seat
+    const welcome = {t: 'welcome', id, code: room.code}
+    if (token) {
+      welcome.token = token
+      const others = id === HOST ? Array.from(room.guests.values()) : [room.host]
+      welcome.present = others.filter(p => p.socket).map(p => p.id)
+      welcome.away = others.filter(p => !p.socket).map(p => p.id)
+    }
+    client.send(welcome)
+  }
+  function createSeat(room, id, msg) {
+    return {
+      id, room, pilotKey: msg.online ? msg.pilotKey : null,
+      token: msg.online ? randomBytes(24).toString('base64url') : null,
+      send(packet, encoded) { this.socket?.send(packet, encoded) }
+    }
+  }
+  function notify(seat, connected) {
+    const msg = {t: 'link', id: seat.id, connected}
+    if (seat === seat.room.host) {
+      for (const guest of seat.room.guests.values()) guest.send(msg)
+    } else seat.room.host.send(msg)
+  }
+  function remove(seat, reason) {
+    const {id, room} = seat
+    if (seat.deleted) return
+    seat.deleted = true
+    clearTimeout(seat.timeout)
+    seat.socket?.stop(reason)
+    if (id === HOST) {
+      rooms.delete(room.code)
+      clearTimeout(room.timer)
+      for (const guest of room.guests.values()) remove(guest, reason || 'Ведущий закрыл комнату.')
+    } else {
+      room.guests.delete(id)
+      if (!room.host.deleted) room.host.send({t: 'leave', id})
+    }
+    board?.drop(room, id)
+  }
+
+  const slow = 'Слишком много попыток. Подождите минуту.'
+  function handshake(client, msg) {
+    clearTimeout(client.timer)
+    if (msg.t === 'resume') {
+      if (!allowed(client.ip, 'resume', 90)) return client.stop(slow)
       const room = rooms.get(msg.code)
-      if (msg.t !== 'join' || !room) return client.stop('Комната не найдена. Проверьте код.')
-      if (room.locked) return client.stop('Заезд уже идёт. Войдите после финиша.')
-      if (room.guests.size >= 5) return client.stop('В комнате уже шесть пилотов.')
-      client.room = room
-      client.id = 'p' + ++room.seq
-      room.guests.set(client.id, client)
-      client.send({t: 'welcome', id: client.id, code: room.code})
-      room.host.send({t: 'join', id: client.id})
+      const seat = msg.id === HOST ? room?.host : room?.guests.get(msg.id)
+      if (!seat?.token || seat.token !== msg.token) {
+        return client.stop('Комната закрыта или сервер перезапущен. Создайте новую комнату.')
+      }
+      attach(seat, client)
+      notify(seat, true)
       return
     }
-    const {room, id} = client
-    if (client === room.host && msg.t === 'lock') {
+    if ((publicMode && msg.online !== true) || (msg.online &&
+        (typeof msg.pilotKey !== 'string' || !/^[a-f0-9]{32}$/.test(msg.pilotKey)))) {
+      return client.stop('Обновите игру и выберите «Интернет».')
+    }
+    if (msg.t === 'host') {
+      if (!allowed(client.ip, 'host', 10)) return client.stop(slow)
+      if (rooms.size >= 40) return client.stop('Все комнаты заняты. Попробуйте позже.')
+      let code
+      do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
+      const room = {code, guests: new Map(), seq: 0, last: Date.now(), until: Date.now() + maxRoomMs}
+      room.host = createSeat(room, HOST, msg)
+      rooms.set(code, room)
+      if (publicMode) expire(room)
+      return attach(room.host, client)
+    }
+    if (!allowed(client.ip, 'join', 30)) return client.stop(slow)
+    const room = rooms.get(msg.code)
+    if (msg.t !== 'join' || !room) return client.stop('Комната не найдена. Проверьте код.')
+    if (!room.host.socket) return client.stop('Ведущий восстанавливает связь. Попробуйте ещё раз.')
+    if (room.locked) return client.stop('Заезд уже идёт. Войдите после финиша.')
+    if (room.guests.size >= 5) return client.stop('В комнате уже шесть пилотов.')
+    const guest = createSeat(room, 'p' + ++room.seq, msg)
+    room.guests.set(guest.id, guest)
+    active(room)
+    attach(guest, client)
+    room.host.send({t: 'join', id: guest.id})
+  }
+
+  function message(client, msg, bytes) {
+    if (!client.seat) return handshake(client, msg)
+    const seat = client.seat
+    if (seat.socket !== client || seat.deleted) return
+    const {room, id} = seat
+    const hosting = seat === room.host
+    if (publicMode) {
+      if (Date.now() >= client.reset) {
+        client.reset = Date.now() + 1000
+        client.bytes = client.configs = 0
+      }
+      client.bytes += bytes
+      if (client.bytes > (hosting ? 384 : 48) * 1024) return remove(seat, slow)
+    }
+    if (msg.t === 'bye') return remove(seat)
+    if (msg.t === 'ping') {
+      if (Number.isSafeInteger(msg.n)) client.send({t: 'pong', n: msg.n})
+      return
+    }
+    if (hosting && msg.t === 'lock') {
       room.locked = !!msg.locked
       return
     }
-    if (client === room.host && msg.t === 'refuse') {
-      room.guests.get(msg.id)?.stop('Заезд уже идёт. Войдите после финиша.')
+    if (hosting && msg.t === 'refuse') {
+      const guest = room.guests.get(msg.id)
+      if (guest) remove(guest, 'Заезд уже идёт. Войдите после финиша.')
       return
     }
     if (msg.t !== 'data') return
+    if (publicMode) {
+      if (!hosting && (bytes > 1024 || !['config', 'input'].includes(msg.data?.t))) return
+      if (!hosting && msg.data.t === 'config' && ++client.configs > 6) return remove(seat, slow)
+      if (hosting && !['start', 'state', 'roster', 'end'].includes(msg.data?.t)) return
+      // Clients continue sending snapshots and neutral inputs on the results screen.
+      // Once all cars have finished those messages must not pay for an empty session.
+      if (hosting && msg.data.t === 'state') {
+        const cars = msg.data.cars
+        if (Array.isArray(cars) && cars.length <= 6 && cars.every(car => car?.[5] === true)) room.finished = true
+      } else if (hosting && (msg.data.t === 'start' || msg.data.t === 'end')) room.finished = false
+    }
+    if (!room.finished) active(room)
+    if (!msg.to && board && seat.token) board.observe(room, seat, msg.data)
     const data = {t: 'data', id, data: msg.data}
-    if (client !== room.host) room.host.send(data)
+    if (hosting && msg.round && typeof msg.round === 'string' && msg.round.length < 32) data.round = msg.round
+    if (!hosting) room.host.send(data)
     else if (msg.to) room.guests.get(msg.to)?.send(data)
-    else for (const guest of room.guests.values()) guest.send(data)
+    else {
+      // All guests get the same bytes, even in a six-car room.
+      const encoded = Buffer.from(JSON.stringify(data))
+      for (const guest of room.guests.values()) guest.send(data, encoded)
+    }
   }
 
   function drop(client) {
     clients.delete(client)
     clearTimeout(client.timer)
-    const {id, room} = client
-    if (!room) return
-    if (id === HOST) {
-      rooms.delete(room.code)
-      for (const guest of room.guests.values()) guest.stop('Ведущий закрыл комнату.')
-    } else {
-      room.guests.delete(id)
-      room.host.send({t: 'leave', id})
-    }
+    const seat = client.seat
+    if (!seat || seat.deleted || seat.socket !== client) return
+    seat.socket = null
+    if (!seat.token) return remove(seat)
+    notify(seat, false)
+    seat.timeout = setTimeout(() => remove(seat), resumeMs)
+    seat.timeout.unref()
   }
 
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
     const h = req.headers
     const key = h['sec-websocket-key']
-    const allowed = !h.origin || h.origin === 'http://' + h.host ||
-      h.origin === 'https://' + h.host || origins.includes(h.origin)
+    const ip = clientAddress(req, trustProxy)
+    const trusted = origins.includes(h.origin) || (!publicMode &&
+      (!h.origin || h.origin === 'http://' + h.host || h.origin === 'https://' + h.host))
     if (req.method !== 'GET' || req.url !== '/ws' || h.upgrade?.toLowerCase() !== 'websocket' ||
         h['sec-websocket-version'] !== '13' || !/^[\w+/]{22}==$/.test(key || '') ||
-        !allowed || clients.size >= 120) {
+        !trusted || clients.size >= 120 || !allowed(ip, 'open', 120)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
@@ -181,6 +328,7 @@ export function createRelay({origins = []} = {}) {
     socket.setNoDelay(true)
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
     const client = wire(socket, head, message, drop)
+    Object.assign(client, {ip, reset: 0, bytes: 0})
     clients.add(client)
     client.timer = setTimeout(() => client.stop('Время подключения истекло.'), 10000)
   })

@@ -5,8 +5,10 @@ import {tracks,getTrack} from './tracks.js'
 import {icons,icon} from './icons.js'
 import {SerialLink} from './serial.js'
 import {Controls} from './inputs.js'
+import {createRecords,invitation} from './online.js'
 import {createLobby} from './lobby.js'
 import {unlock,beep,updateSound} from './sound.js'
+import {fields,predictor,validFrame} from './motion.js'
 import {createRace,stepRace,specs} from './sim.js'
 import {createRenderer} from './render.js'
 
@@ -29,7 +31,7 @@ function load(key,init){
 function save(key,data){
   try{localStorage.setItem(storage+key,JSON.stringify(data))}catch{toast('Браузер не сохранил настройки')}
 }
-const stock=model=>({model,topKmh:ratedSpeed({model})*3.6,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
+const stock=model=>({model,esp:0,topKmh:ratedSpeed({model})*3.6,drive:'awd',frontDiff:model==='wltoys',rearDiff:model==='wltoys',power:1,grip:1,motor:1,charge:1})
 const opt={mode:'bots',model:'ldrc',level:1,track:'virage',scale:1,bots:3,laps:3,cam:4,crowd:true,
   sound:true,fps:false,loads:false,quality:'auto',line:true,assist:false,ghost:true,controller:'auto',steer:1,
   ldrc:stock('ldrc'),wltoys:stock('wltoys'),...load('settings',{})}
@@ -39,6 +41,15 @@ if(!opt.pilotView){
 }
 for(const m of Object.keys(models))opt[m]={...stock(m),...opt[m]}
 const records=load('records',[])
+const rankings=createRecords($('rankings'),fmt)
+const nickname=$('nickname')
+nickname.value=load('nickname','')||'Пилот '+(100+Math.floor(Math.random()*900))
+function setNickname(name){
+  nickname.value=name
+  save('nickname',name)
+}
+nickname.onchange=()=>setNickname(nickname.value.trim())
+if(invitation()||location.hash==='#online')opt.mode='net'
 // Keep an independent throttle trim on this circuit. All mechanical settings
 // still belong to the car, including changes made before switching tracks.
 const clubCar=()=>opt.track==='virage'&&opt.model==='ldrc'
@@ -152,6 +163,7 @@ function sync(){
   ghosts.off='Выкл.'
   $('soloGhost').innerHTML=list(ghosts,!opt.ghost?'off':opt.videoGhost&&ghosts.club?'club':'best')
   $('soloCamera').innerHTML=list(cameras,opt.cam)
+  rankings.update(opt.mode==='net'&&!race,t,opt.model)
   $('start').querySelector('strong').textContent=opt.mode==='net'?'В комнату':'На старт'
   for(const b of all('[data-if]'))b.hidden=b.dataset.if!==opt.mode
   for(const b of all('[data-mode],[data-car]')){
@@ -173,7 +185,11 @@ function switchCar(model){
 }
 for(const b of all('[data-car]'))b.onclick=()=>switchCar(b.dataset.car)
 $('prev').onclick=$('next').onclick=()=>switchCar()
-for(const b of all('[data-mode]'))b.onclick=()=>{opt.mode=b.dataset.mode;sync()}
+for(const b of all('[data-mode]'))b.onclick=()=>{
+  opt.mode=b.dataset.mode
+  sync()
+  if(opt.mode==='net'&&innerWidth<=920)document.querySelector('.setup').scrollIntoView()
+}
 for(const b of all('[data-step]'))b.onclick=()=>{opt[b.dataset.step]+=Number(b.dataset.inc);sync()}
 $('soloLine').onchange=e=>{opt.line=e.target.checked;sync()}
 $('soloGhost').onchange=e=>{
@@ -194,19 +210,20 @@ $('track').onclick=()=>{
 $('tune').onclick=function tuning(){
   const c=cfg(), wl=opt.model==='wltoys'
   dialog('tune',models[opt.model]+' · '+(wl?'K989':'LD2801'),`
-    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · <strong class="gold" id="speedLimit">${speedLabel(c)}</strong><br>${wl?'Независимая подвеска · 2S · 400 мА·ч':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
+    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · <strong class="gold" id="speedLimit">${speedLabel(c)}</strong><br>${wl?'Коллекторный мотор · 2S · 400 мА·ч<br>Независимая подвеска':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
     <div class="label">Привод</div>
     <div class="seg">${Object.entries(drives).map(([d,t])=>'<button data-drive="'+d+'" class="'+(d===c.drive?'selected':'')+'">'+t+'</button>').join('')}</div>
-    <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Отключите его, чтобы заблокировать ось.</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
-    <hr>${wl?select('topKmh','Максимальная скорость',{'15':'15 км/ч','16.5':'16,5 км/ч','18':'18 км/ч'},c.topKmh):''}
+    <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Выключите для жёсткой связи колёс на оси (спул).</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
+    <hr>${wl?select('topKmh','Максимальная скорость',{'15':'15 км/ч','16.5':'16,5 км/ч','18':'18 км/ч','25':'25 км/ч'},c.topKmh):''}
     ${slider('power','Лимит газа',20,100,c.power)}
-    <p>${clubCar()?'На «Вираже» 65% дают темп с видео клуба. Для 11 км/ч поставьте 100%. На других трассах лимит сохраняется отдельно.':wl?'Начните с 35%. Если долго держать полный газ, мотор нагреется и тяга снизится. Отпустите газ, чтобы мотор остыл.':'Для первых кругов попробуйте 55%. Помощь с торможением включается в настройках.'}</p>
+    <p>${clubCar()?'На «Вираже» 65% дают темп с видео клуба. Для 11 км/ч поставьте 100%. На других трассах лимит сохраняется отдельно.':wl?'Для клуба начните с 16,5 км/ч и 35% газа. Режим 25 км/ч подходит для длинной прямой. На полном газу мотор нагревается и теряет тягу.':'Для первых кругов попробуйте 55%. Помощь с торможением включается в настройках.'}</p>
+    ${wl?slider('esp','Гироскоп ESP',0,100,c.esp)+'<p>Подруливает при заносе. В штатной настройке выключен. Для начала попробуйте 35%.</p>':''}
     ${slider('charge','Заряд на старте',15,100,c.charge)}
     <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
     <div class="presets"><button id="stock">Клубные</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
   for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;setConfig(c);tuning()}
   if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
-  bind('power motor grip charge'+(wl?' frontDiff rearDiff topKmh':''),c,()=>{
+  bind('power motor grip charge'+(wl?' frontDiff rearDiff topKmh esp':''),c,()=>{
     $('speedLimit').textContent=speedLabel(c)
     setConfig(c)
   })
@@ -279,11 +296,11 @@ function showRecords(){
   dialog('records','Личные рекорды',rows?`<p>Лучшие круги на этом устройстве. Время с помощью и без неё считается раздельно.</p><table><tr><th>Трасса и машина</th><th>Круг</th></tr>${rows}</table>`:'<p>Проедьте первый полный круг. Здесь появится лучшее время для каждой трассы и машины.</p>')
 }
 function record(c){
-  const t=race.track,limit=speedLabel(c.config),key=[t.version||t.id,t.scale,c.config.model,c.config.drive,usedHelp,c.config.topKmh,c.config.power].join('|')
+  const t=race.track,limit=speedLabel(c.config),key=[t.version||t.id,t.scale,c.config.model,c.config.drive,usedHelp,c.config.topKmh,c.config.power].join('|')+(c.config.esp?'|esp'+c.config.esp:'')
   const time=c.laps[c.laps.length-1]
   const old=records.find(x=>x.key===key)
   if(old&&old.time<=time)return
-  const entry={key,time,limit,track:t.name+(t.scale!==1?' '+Math.round(100*t.scale)+'%':''),model:models[c.config.model],drive:c.config.drive.toUpperCase(),help:usedHelp}
+  const entry={key,time,limit,track:t.name+(t.scale!==1?' '+Math.round(100*t.scale)+'%':''),model:models[c.config.model],drive:c.config.drive.toUpperCase()+(c.config.esp?' · ESP '+Math.round(c.config.esp*100)+'%':''),help:usedHelp}
   if(old)Object.assign(old,entry);else records.push(entry)
   save('records',records)
 }
@@ -556,7 +573,23 @@ function hud(inp){
   $('map').hidden=opt.cam>=2||(opt.loads&&(!$('touch').hidden||innerHeight<550))
   if(!$('map').hidden)drawMap()
 }
+let linkPaused=false
 const lobby=createLobby({
+  onName:setNickname,
+  onGarage:back,
+  onPeer(name,connected){
+    if(network&&!guest&&!ended)toast(name+(connected?' снова в гонке':' теряет связь…'))
+  },
+  onLink(self,host){
+    if(linkPaused===(self||host))return
+    linkPaused=self||host
+    if(!network)return
+    $('linkState').hidden=!linkPaused
+    $('linkState').textContent=self?'Восстанавливаем связь…':'Ждём ведущего…'
+    if(!guest||!linkPaused)clock=performance.now()
+    if(linkPaused){clear();snap=null}
+    else {lastSent=0;toast('Связь восстановлена')}
+  },
   onLaunch:launchRoom,onMessage:receive,
   onDisconnect(reason){if(network){toMenu();toast(reason)}},
   onLeave(id){
@@ -571,7 +604,7 @@ const lobby=createLobby({
 function room(){
   dialog('lobby','Сетевая игра','')
   const t=currentTrack()
-  lobby.open(content,{...cfg(),name:'Вы'},t.name+' · '+num(t.length)+' м · кругов '+opt.laps)
+  lobby.open(content,{...cfg(),name:nickname.value.trim()},t.name+' · '+num(t.length)+' м · кругов '+opt.laps)
 }
 function launchRoom(peers,cars){
   const data={t:'start',ids:peers,configs:cars,track:opt.track,scale:currentTrack().scale,laps:opt.laps}
@@ -590,16 +623,20 @@ $('start').onclick=()=>{
   if(opt.mode==='net')room();else solo()
 }
 let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,snap,paintTime
-let dirty=false
+let dirty=false,feedback,ack,lastCommand
 async function launch(data){
-  if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length)return
+  if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length||
+    !data.configs.every(c=>c&&typeof c==='object'))return
   if(opt.sound)unlock()
   if(data.ids){
-    if(!Array.isArray(data.ids)||data.ids.length!==data.configs.length||!data.ids.includes(lobby.net.id))return
+    if(!Array.isArray(data.ids)||data.ids.length!==data.configs.length||data.ids[0]!=='host'||
+      new Set(data.ids).size!==data.ids.length||!data.ids.includes(lobby.net.id))return
     lobby.lock()
   }
   dismiss()
+  linkPaused=false;$('linkState').hidden=true
   network=!!data.ids;ids=data.ids||[];player=network?ids.indexOf(lobby.net.id):0;guest=player>0
+  if(network)rankings.stale()
   const t=getTrack(data.track,value(data.scale,.95,1.50,1))
   const cars=data.configs.map((c,i)=>{
     const color=(data.configs[0].model==='wltoys'&&i<2)?colors[1-i]:colors[i]
@@ -633,6 +670,8 @@ async function launch(data){
   lapsSeen=showLapUntil=accum=frames=lastSent=0
   countdown=3;signal=null;usedHelp=opt.assist
   inputs=cars.map(()=>({}));lastArrival=cars.map(()=>0)
+  feedback=guest&&lobby.net.online?predictor(t,cars[player]):null
+  ack=cars.map(()=>0);lastCommand=null
   snap=null;lastInput={steer:0,brake:0,throttle:0}
   clock=paintTime=stamp=fpsTime=performance.now()
   cancelAnimationFrame(frame);clearInterval(timer)
@@ -682,11 +721,11 @@ function results(){
     <button id="leave">Выйти в меню</button>`)
   $('export').onclick=()=>{
     const config=c.config
-    const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;Круг;Мотор на отсечке, °C;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
+    const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;ESP;Круг;Мотор на отсечке, °C;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
     c.laps.forEach((time,i)=>{
       const fields=[race.track.name,race.track.length.toFixed(3),models[config.model],config.drive,(ratedSpeed(config)*3.6).toFixed(1),
-        +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,i+1,coach.motorTemps[i].toFixed(1),
-        ...coach.sectors[i].map(s=>s.toFixed(3)),time.toFixed(3)]
+        +config.frontDiff,+config.rearDiff,config.power,config.motor,config.grip,config.esp||0,i+1,coach.motorTemps[i]?.toFixed(1)??'',
+        ...(coach.sectors[i]||[null,null,null]).map(s=>Number.isFinite(s)?s.toFixed(3):''),time.toFixed(3)]
       lines.push(fields.join(';').replaceAll('.',','))
     })
     const a=document.createElement('a')
@@ -706,15 +745,19 @@ function scoreboard(){
 }
 function toMenu(stay=false){
   clearInterval(timer);cancelAnimationFrame(frame);clear();dismiss()
+  if(guest&&lobby.net.online&&race){
+    opt.track=race.track.id
+    if(opt.track==='virage')opt.scale=race.track.scale
+  }
   if(network){if(stay===true)lobby.unlock();else lobby.close()}
-  network=guest=paused=ended=false;race=null
+  linkPaused=false;$('linkState').hidden=true
+  network=guest=paused=ended=false;race=null;feedback=null
   updateSound(null,null,false);$('game').hidden=true;$('menu').hidden=false;sync()
   if(stay===true)room()
 }
 
 // The host simulates the entire field. Replicate only the observable state at 25 Hz.
 // Clients predict the short gap between snapshots for rendering, never for timing laps.
-const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking motorTemp thermal'.split(' ')
 function snapshot(){
   const cars=race.cars.map(c=>[
     fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
@@ -722,27 +765,27 @@ function snapshot(){
     c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll],
     c.wheels.map(w=>[Math.round(w.angle*1e4),Math.round(w.spin*1e3),Math.round(w.omega*10),
       Math.round(w.travel*1e5),Math.round(w.skid*100),Math.round(w.load*100)])])
-  lobby.net.send({t:'state',time:race.time,cd:countdown,cars})
+  lobby.net.send({t:'state',time:race.time,cd:countdown,cars,ack:lobby.net.online?ack:undefined})
 }
 function receive(id,data){
-  if(data.t==='start'&&!race&&screen==='lobby')return launch(data)
+  if(data.t==='start'&&!race&&screen==='lobby'){
+    if(!Array.isArray(data.ids)||data.ids.length<2||data.ids.length>6||
+       !data.ids.every((key,i)=>typeof key==='string'&&(i===0?key==='host':/^p[a-z0-9]{1,14}$/.test(key)))||
+       !Number.isInteger(data.laps)||data.laps<1||data.laps>30||!tracks.some(t=>t.id===data.track)||
+       !Number.isFinite(data.scale)||data.scale<.95||data.scale>1.50)return
+    return launch(data)
+  }
   if(!network||!race)return
   if(data.t==='end'&&guest)return toMenu(true)
   if(data.t==='input'&&!guest){
     const i=ids.indexOf(id)
     if(i<=0)return
     inputs[i]={steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),reset:!!data.r||!!inputs[i].reset,pit:!!data.p||!!inputs[i].pit}
+    ack[i]=Number.isFinite(data.n)?data.n:0
     lastArrival[i]=performance.now()
     return
   }
-  if(data.t!=='state'||!guest||!(data.time>=race.time)||!Number.isFinite(data.time))return
-  if(!Array.isArray(data.cars)||data.cars.length!==race.cars.length)return
-  for(const a of data.cars){
-    if(!Array.isArray(a)||!Array.isArray(a[0])||a[0].length!==fields.length||!a[0].every(Number.isFinite)||
-       !Array.isArray(a[1])||a[1].length>race.laps||!a[1].every(Number.isFinite)||
-       !Array.isArray(a[10])||a[10].length!==4||
-       !a[10].every(w=>Array.isArray(w)&&w.length===6&&w.every(Number.isFinite)))return
-  }
+  if(data.t!=='state'||!guest||!validFrame(data,race))return
   countdown=value(data.cd,0,3);race.time=data.time
   for(let i=0;i<data.cars.length;i++){
     const c=race.cars[i],a=data.cars[i]
@@ -761,27 +804,46 @@ function receive(id,data){
   }
   if(!ended)coach.observe(race,race.cars[player])
   snap={at:performance.now(),cars:data.cars}
+  feedback?.reset(race.cars[player],snap.at,data.ack?.[player],countdown,race.time)
   dirty=true
 }
+function finishCount(){
+  let n=0
+  for(const c of race.cars)if(c.finished)n++
+  return n
+}
 function tick(now){
-  if(!race||!network&&(paused||ended))return
+  if(!race||linkPaused||!network&&(paused||ended))return
   const dt=value((now-clock)/1000,0,network?1.2:.25)
   if(dt<.001)return
   clock=now
-  const send=network&&(now-lastSent>=38||requestReset||requestPit)
-  if(driving()&&(!guest||send)){
+  const idle=network&&ended&&race.cars.every(c=>c.finished)
+  const send=network&&(now-lastSent>=(idle?1000:38)||requestReset||requestPit)
+  if(driving()&&(!guest||send||feedback)){
     lastInput=readInput(Math.min(.08,(now-stamp)*.001))
     usedHelp||=opt.assist
     stamp=now
   }else if(!driving())lastInput={steer:0,throttle:0,brake:1}
   if(guest){
-    if(send){
-      lobby.net.send({t:'input',s:lastInput.steer,g:lastInput.throttle,b:lastInput.brake,r:lastInput.reset,p:lastInput.pit})
-      lastSent=now;requestReset=requestPit=false
+    // Send changes on the next frame instead of waiting for a 25 Hz snapshot.
+    const changed=feedback&&now-lastSent>=15&&(!lastCommand||
+      lastInput.brake!==lastCommand.brake||Math.abs(lastInput.steer-lastCommand.steer)>.01||
+      Math.abs(lastInput.throttle-lastCommand.throttle)>.01)
+    if(send||changed){
+      const {steer:s,throttle:g,brake:b,reset:r,pit:p}=lastInput
+      if(lobby.net.send({t:'input',s,g,b,r,p,n:feedback?now:undefined})){
+        feedback?.input(now,lastInput)
+        lastCommand=lastInput;lastSent=now;requestReset=requestPit=false
+      }
     }
     return
   }
+  if(idle){
+    if(send){lastSent=now;snapshot()}
+    return
+  }
   const step=1/120
+  const finishedBefore=network?finishCount():0
   accum+=dt
   inputs[0]=lastInput
   if(network)for(let i=1;i<inputs.length;i++)if(now-lastArrival[i]>480)inputs[i]={brake:1}
@@ -793,13 +855,16 @@ function tick(now){
     requestReset=requestPit=false
     if(network)for(let i=1;i<inputs.length;i++)inputs[i].reset=inputs[i].pit=false
   }
-  if(send){lastSent=now;snapshot();dirty=true}
+  if(send||network&&finishCount()>finishedBefore){
+    lastSent=now;snapshot();dirty=true
+  }
 }
 function loop(now){
   if(!race)return
   frame=requestAnimationFrame(loop)
   const dt=value((now-paintTime)/1000,.001,.15);paintTime=now
   tick(performance.now())
+  if(linkPaused)return
   if(ended||paused&&!network){
     if(ended&&dirty){scoreboard();dirty=false}
     return
@@ -811,6 +876,7 @@ function loop(now){
       c.x=p[0]+lag*c.vx;c.z=p[1]+lag*c.vz;c.yaw=p[2]+lag*c.yawRate
       c.wheels.forEach((w,j)=>{w.spin=snap.cars[i][10][j][1]/1000+lag*w.omega})
     })
+    feedback?.draw(race.cars[player],performance.now())
   }
   const c=race.cars[player]
   if(!paused){
@@ -851,3 +917,5 @@ $('explore').onclick=async()=>{
 // Lesson bookmarks open a panel. USB permissions always require a separate click.
 if(location.hash==='#workshop')$('explore').click()
 if(location.hash==='#usb')usbMenu()
+if(invitation())room()
+else if(location.hash==='#online'&&innerWidth<=920)document.querySelector('.setup').scrollIntoView()

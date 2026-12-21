@@ -1,0 +1,238 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import {request} from 'node:http'
+import {setTimeout as wait} from 'node:timers/promises'
+import {createNet, pilotKey} from '../net.js'
+import {createRelay} from '../relay.mjs'
+
+const origin = 'https://club.example'
+
+async function until(predicate) {
+  const end = Date.now() + 4000
+  while (!predicate()) {
+    assert.ok(Date.now() < end, 'Timed out: ' + predicate)
+    await wait(10)
+  }
+}
+
+async function fixture(t, options = {}) {
+  const sockets = []
+  const relay = createRelay({publicMode:true, origins:[origin], ...options})
+  // The Node 22 client does not send a browser Origin by default.
+  relay.prependListener('upgrade', (req, socket) => {
+    if (!req.headers['x-check-origin']) req.headers.origin = origin
+    sockets.push(socket)
+  })
+  relay.listen(0, '127.0.0.1')
+  await once(relay, 'listening')
+  t.after(() => {
+    relay.close()
+    for (const socket of sockets) socket.destroy()
+  })
+  const addr = '127.0.0.1:' + relay.address().port
+  return {sockets, addr, relay, url:'ws://' + addr + '/ws'}
+}
+
+function pilot(t) {
+  const links = [], peerLinks = [], left = [], messages = [], closed = []
+  const net = createNet({
+    onLink: connected => links.push(connected),
+    onPeerLink: (id, up) => peerLinks.push([id, up]),
+    onLeave: id => left.push(id),
+    onMessage: (id, data) => messages.push(data),
+    onClose: reason => closed.push(reason)
+  })
+  t.after(() => net.close())
+  return {links, peerLinks, left, messages, closed, net}
+}
+
+test('online · guest and host cuts, room lock, round replay, private pilot IDs, both return', async t => {
+  const observe = [], drops = []
+  const board = {
+    observe: (room, seat, data) => observe.push([seat.id, seat.pilotKey, data.t]),
+    drop: (room, id) => drops.push(id)
+  }
+  const {url, sockets} = await fixture(t, {board})
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('online', url, 'Ястреб')
+  const id = await guest.net.join('online', code, url, 'Лис')
+  guest.net.send({t:'config', car:{name:'Лис'}})
+  await until(() => host.net.ping !== null && guest.net.ping !== null && observe.length)
+  assert.equal(guest.net.online, true)
+  assert.deepEqual(host.net.peers, [id])
+  assert.deepEqual(observe[0], [id, pilotKey('Лис'), 'config'])
+  assert.deepEqual(host.messages, [{t:'config',car:{name:'Лис'}}])
+
+  sockets[1].destroy()
+  await until(() => host.peerLinks.length && guest.net.reconnecting)
+  host.net.send({t:'start', heat:1})
+  host.net.setLocked(true)
+  await until(() => guest.messages.some(m => m.t === 'start'))
+  assert.deepEqual(guest.links, [false,true])
+  assert.deepEqual(host.peerLinks, [[id,false],[id,true]])
+  assert.equal(guest.net.id, id)
+  assert.deepEqual(host.left, [])
+  guest.net.send({t:'input', g:.42})
+  await until(() => host.messages.some(m => m.g === .42))
+  assert.deepEqual(observe.at(-1), [id, pilotKey('Лис'), 'input'])
+  assert.deepEqual(observe.filter(a => a[2] === 'start'), [['host',pilotKey('Ястреб'),'start']])
+
+  sockets[0].destroy()
+  await until(() => host.links.length === 2 && guest.peerLinks.at(-1)?.[1])
+  assert.deepEqual(host.links, [false,true])
+  assert.deepEqual(guest.peerLinks.slice(-2), [['host', false], ['host', true]])
+  assert.equal(host.net.code, code)
+  assert.equal(host.net.id, 'host')
+  const extra = pilot(t)
+  await assert.rejects(extra.net.join('online', code, url, 'Третий'), /Заезд/)
+  host.net.send({t:'state', time:1})
+  await until(() => guest.messages.some(m => m.t === 'state'))
+  assert.equal(guest.messages.filter(m => m.t === 'start').length, 1)
+  assert.deepEqual(drops, [])
+
+  // Lose both connections across a finish and the next start, in either return order.
+  sockets[2].destroy()
+  sockets[3].destroy()
+  await until(() => host.net.reconnecting && guest.net.reconnecting)
+  host.net.send({t:'end'})
+  host.net.setLocked(false)
+  host.net.send({t:'start', heat:2})
+  host.net.setLocked(true)
+  await until(() => guest.messages.some(m => m.heat === 2))
+  assert.deepEqual(guest.messages.slice(-2), [{t:'end'}, {t:'start', heat:2}])
+  assert.deepEqual(host.net.peers, [id])
+  guest.net.close()
+  await until(() => host.left.length)
+  assert.deepEqual(drops, [id])
+  assert.deepEqual(host.left, [id])
+})
+
+test('online · a stolen room number cannot resume a seat, stale seats expire', async t => {
+  const {url, sockets} = await fixture(t, {resumeMs:100})
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('online', url, 'Один')
+  const id = await guest.net.join('online', code, url, 'Два')
+  const attacker = new WebSocket(url)
+  await once(attacker,'open')
+  attacker.send(JSON.stringify({t:'resume', code, id:'host', token:'invalid'}))
+  const [reply] = await once(attacker, 'message')
+  assert.equal(JSON.parse(reply.data).t, 'error')
+  await until(() => host.net.peers.length)
+  sockets[1].destroy()
+  await until(() => guest.closed.length)
+  assert.match(guest.closed[0], /закрыта/)
+  assert.deepEqual(host.left, [id])
+  assert.equal(host.net.code, code)
+})
+
+test('online · close cancels a pending reconnect, explicit host exit closes guests immediately', async t => {
+  const {url, sockets} = await fixture(t)
+  const host = pilot(t), guest = pilot(t), other = pilot(t)
+  const code = await host.net.host('online', url)
+  await guest.net.join('online', code, url)
+  await other.net.join('online', code, url)
+  sockets[1].destroy()
+  await until(() => guest.net.reconnecting)
+  guest.net.close()
+  host.net.close()
+  await until(() => other.closed.length)
+  assert.match(other.closed[0], /Ведущий/)
+  await wait(400)
+  assert.equal(sockets.length, 3)
+  assert.deepEqual(guest.closed, [])
+  assert.equal(guest.net.online, false)
+})
+
+test('online · rejects false or absent origins, hides files, integrates HTTP, caps room creation', async t => {
+  assert.throws(() => createRelay({publicMode:true}), /origins/)
+  const {addr, url} = await fixture(t, {handler(req,res) {
+    if (req.url === '/api/records') return res.end('[]')
+    res.writeHead(404).end()
+  }})
+  assert.equal((await fetch('http://'+addr+'/net.js')).status, 404)
+  assert.equal(await (await fetch('http://'+addr+'/api/records')).text(), '[]')
+  for (const headers of [{}, {Origin:'https://other.example'}, {Origin:'http://'+addr}]) {
+    const req = request('http://'+addr+'/ws', {headers:{
+      Upgrade:'websocket', Connection:'Upgrade', 'Sec-WebSocket-Key':'AAAAAAAAAAAAAAAAAAAAAA==',
+      'Sec-WebSocket-Version':'13', 'x-check-origin':'1', ...headers
+    }})
+    req.end()
+    const [res] = await once(req,'response')
+    assert.equal(res.statusCode,403)
+    res.resume()
+  }
+  const player = pilot(t)
+  await assert.rejects(player.net.host('ws',url), /Интернет/)
+  for (let attempt=0; attempt<10; attempt++) {
+    await player.net.host('online',url)
+    player.net.close()
+  }
+  await assert.rejects(player.net.host('online',url), /минуту/)
+})
+
+test('online · a solitary forgotten room expires even with an open connection', async t => {
+  const {url} = await fixture(t,{idleMs:100})
+  const host = pilot(t)
+  await host.net.host('online',url)
+  await until(() => host.closed.length)
+  assert.match(host.closed[0], /истёк/)
+  assert.equal(host.net.id, '')
+})
+
+test('online · cold retry and six pilots exchanging input bursts and full state', async t => {
+  const {url, relay, sockets} = await fixture(t)
+  relay.prependOnceListener('upgrade', (_, socket) => socket.destroy())
+  const host = pilot(t)
+  const code = await host.net.host('online', url, 'Первый')
+  assert.equal(sockets.length, 2)
+  const guests = Array.from({length:5}, () => pilot(t))
+  await Promise.all(guests.map((g, i) => g.net.join('online', code, url, 'Друг ' + i)))
+  await until(() => host.net.peers.length === 5)
+  await assert.rejects(pilot(t).net.join('online',code,url), /шесть/)
+  const cars = Array.from({length:6}, () => [Array(29).fill(4.12345), Array(30).fill(11.157),
+    false,false,false,false,false,false,false,null,Array(4).fill([140,35892,40,473,99,50])])
+  for (let n = 0; n < 60; n++) {
+    for (const guest of guests) guest.net.send({t:'input',n,g:.7,s:.3})
+    if (n % 3 === 0) assert.ok(host.net.send({t:'state',time:n/60,cars}))
+    await wait(16)
+  }
+  await until(() => host.messages.length === 300 && guests.every(g => g.messages.length === 20))
+  for (const guest of guests) assert.deepEqual(guest.messages.at(-1).cars, cars)
+})
+
+test('online · repeated finish snapshots do not keep a forgotten room alive', async t => {
+  const {url} = await fixture(t, {idleMs:150})
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('online',url)
+  await guest.net.join('online',code,url)
+  await until(() => host.net.peers.length)
+  const cycle = setInterval(() => {
+    host.net.send({t:'state',cars:[[[],[],false,false,false,true]]})
+    guest.net.send({t:'input',g:0})
+  }, 20)
+  t.after(() => clearInterval(cycle))
+  await until(() => guest.closed.length && host.closed.length)
+  assert.match(host.closed[0], /истёк/)
+})
+
+test('online · nickname profiles reuse pseudonyms, remain bounded, tolerate blocked storage', () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  let saved = ''
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable:true, value:{localStorage:{getItem:()=>saved, setItem:(_, value)=>{saved=value}}}
+    })
+    const first = pilotKey('Лев')
+    assert.match(first, /^[0-9a-f]{32}$/)
+    assert.equal(first, pilotKey(' лев '))
+    assert.notEqual(first, pilotKey('Тигр'))
+    for (let i=0; i<30; i++) pilotKey('Кот '+i)
+    assert.equal(JSON.parse(saved).length,20)
+    Object.defineProperty(window, 'localStorage', {configurable:true,get(){throw Error()}})
+    assert.equal(pilotKey('Тест'), pilotKey('Тест'))
+  } finally {
+    if (old) Object.defineProperty(globalThis, 'window', old)
+    else delete globalThis.window
+  }
+})

@@ -7,11 +7,11 @@ import {newWheels, driveWheels} from './dynamics.js'
 
 export const specs = {
   ldrc:   { length: .168, width: .082, height: .057, wheelbase: .1024, maxSpeed: packs.ldrc.speed,
-            track: .070, radius: .0125,
+            track: .070, radius: .0125, trail: 0, loadLoss: 0, coast: .32, lift: .68,
             mass: .15, mu: .88, cg: .021, accel: 3.7, steer: .48, servo: 7.5, suspension: false },
   wltoys: { length: .165, width: .080, height: .058, wheelbase: .098, maxSpeed: packs.wltoys.speed,
-            track: .070, radius: .0125,
-            mass: .2, mu: 1.03, cg: .018, accel: 8.0, steer: .45, servo: 9.2, suspension: true },
+            track: .070, radius: .0125, trail: .002, loadLoss: .08, coast: .22, lift: .42,
+            mass: .2, mu: 1.03, cg: .018, accel: 12.6, steer: .38, servo: 5.7, suspension: true },
 }
 const G = 9.81, TAU = 2 * Math.PI, AMBIENT = 22
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
@@ -28,6 +28,7 @@ function setup(cfg) {
     drive: ['awd', 'fwd', 'rwd'].includes(cfg.drive) ? cfg.drive : 'awd',
     frontDiff: model === 'wltoys' && cfg.frontDiff !== false,
     rearDiff: model === 'wltoys' && cfg.rearDiff !== false,
+    esp: model === 'wltoys' && Number.isFinite(cfg.esp) ? clamp(cfg.esp, 0, 1) : 0,
     power: clamp(cfg.power ?? 1, .2, 1),
     motor: clamp(cfg.motor ?? 1, .6, 1.4),
     grip: clamp(cfg.grip ?? 1, .6, 1.4),
@@ -313,7 +314,9 @@ function pilot(race, c, dt) {
   const rearBrake = cfg.drive === 'rwd' && b.suspension
   const corner = grip * (arenaPro ? (rearBrake ? .74 : .86) :
     club ? [0, .235, .385, .55][level] : [0, .21, .34, .55][level])
-  const decel = grip * (arenaPro ? (rearBrake ? .40 : .70) : [0, .24, .35, .49][level])
+  // At the end of a high-speed straight leave more tire force for turn-in.
+  const brakingGrip = rearBrake ? .40 : clamp(.70 - .08 * (max - 5), .55, .70)
+  const decel = grip * (arenaPro ? brakingGrip : [0, .24, .35, .49][level])
   let speed = arenaPro ? max * .97 : Math.min(club ? [0, 1.18, 1.6, 1.8][level] : [0, 1.18, 1.8, 3.2][level], max * .97)
   const horizon = c.speed * .22 + c.speed ** 2 / (2 * decel) + .23
   for (let ahead = 0; ahead < horizon; ahead += .105) {

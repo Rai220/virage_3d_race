@@ -49,3 +49,48 @@
   .vl-line > span:first-child:not(:last-child) { flex-basis: 100% }
   .vr-lobby .vl-modes button { font-size: .78rem }
 }
+
+/* The network menu keeps its start button in reach even with ten results. */
+.pilot-row #nickname { max-width: 56%; padding: 8px 11px; font-size: 16px; background: #101319 }
+#rankings { border-top: 1px solid #ffffff21; padding-top: 13px; min-width: 0 }
+.rank-title { display: flex; align-items: center; gap: 9px }
+.rank-title h3 { font: 400 19px Russo,Arial,sans-serif }
+.rank-title i { color: var(--accent) }
+.rank-refresh { margin-left: auto; font: 22px/1 Arial; padding: 0; width: 32px; height: 32px; background: transparent }
+.rank-track, #rankings details, .rank-note { color: #b0b9c6; font-size: 13px; line-height: 1.4 }
+.rank-period { display: flex; gap: 9px; margin: 9px 0 3px; border-bottom: 1px solid var(--rule) }
+.rank-period button { flex: 1; font-size: 13px; border: none; border-bottom: 2px solid transparent; background: transparent; border-radius: 0; padding: 7px 0; color: #b7beca }
+.rank-period button[aria-pressed=true] { color: var(--accent); border-color: currentColor }
+.rank-scroll { max-height: 117px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #505661 #15181c }
+.rank-scroll td { padding: 8px 4px; height: 38px; font-size: 14px }
+.rank-scroll td:first-child { width: 32px; text-align: center; font: 400 italic 15px Russo; color: #8e99ab }
+.rank-scroll td:nth-child(2) { text-align: left; overflow-wrap: anywhere; font-weight: 550 }
+.rank-scroll td:last-child { font-weight: 650; letter-spacing: .3px }
+.rank-scroll tr:first-child td { color: var(--accent); background: #ffcc210b }
+.rank-scroll tr:nth-child(2) td:first-child { color: #d4deed }
+.rank-scroll tr:nth-child(3) td:first-child { color: #e09e75 }
+.rank-note:not(:empty) { padding: 10px 0 4px }
+#rankings details { margin-top: 9px; font-size: 12px }
+#rankings summary { color: #bac3cf; font-weight: 500 }
+#rankings p { font-size: 13px; margin: 7px 0 }
+.setup:has(#rankings:not([hidden])) { gap: 15px; padding-block: 19px }
+.setup:has(#rankings:not([hidden])) .trackCard { min-height: 70px; padding-block: 2px }
+.setup:has(#rankings:not([hidden])) .mapArt svg { height: 70px }
+.setup:has(#rankings:not([hidden])) .row { min-height: 49px }
+.setup:has(#rankings:not([hidden])) .field .label { display: none }
+#linkState { position: absolute; top: 23%; left: 50%; transform: translateX(-50%); background: #10131aed; text-align: center; color: var(--accent); border: 1px solid #ffcc2155; padding: 9px 14px; border-radius: 9px; width: max-content; max-width: 88vw }
+.vl-ping { font-variant-numeric: tabular-nums; font-size: 13px; color: #82e1b5 }
+.vl-ping.slow { color: #ffd685 }
+.vl-list .waiting { color: #ffbd87 }
+.vr-lobby .vl-link { background: #ffcc2110; border-color: #ffcc2152; color: var(--accent) }
+.vl-modes { display: grid; grid-template-columns: 1fr 1fr }
+@media(min-width:921px) and (max-height:820px) {
+  .setup:has(#rankings:not([hidden])) { padding: 14px 19px; gap: 10px }
+  .setup:has(#rankings:not([hidden])) .rows { margin-block: -6px }
+  .setup:has(#rankings:not([hidden])) h2 { display: none }
+  .setup:has(#rankings:not([hidden])) .row { min-height: 44px }
+  #rankings { padding-top: 8px }
+  .rank-period { margin-top: 3px }
+  .rank-scroll td { padding: 5px 4px; height: 31px }
+  .rank-scroll { max-height: 95px }
+}

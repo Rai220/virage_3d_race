@@ -17,6 +17,9 @@ export const packs = {
 // Club transmitters and gearing. Higher motor power changes torque, not the speed ceiling.
 export function ratedSpeed(cfg) {
   if (cfg.model !== 'wltoys') return packs.ldrc.speed
+  // Only the explicit long-straight setup enables the GNSS test speed.
+  // Keep old unrestricted and out-of-range settings at the club ceiling.
+  if (cfg.topKmh === 25) return 25/3.6
   return Number.isFinite(cfg.topKmh) ? Math.min(18, Math.max(15, cfg.topKmh)) / 3.6 : packs.wltoys.speed
 }
 

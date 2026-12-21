@@ -27,10 +27,11 @@ test('full throttle converges on stock speed, a proportional signal limits speed
   }
 })
 
-test('club limits hold over a measured second, including boosted motors and stale saved setups', () => {
+test('club and straight speed limits hold, including boosted motors and stale saved setups', () => {
   for (const [model, topKmh, expected] of [
-    ['ldrc', undefined, 11], ['ldrc', 30, 11], ['wltoys', undefined, 16.5],
-    ['wltoys', 15, 15], ['wltoys', 18, 18], ['wltoys', 30, 18],
+    ['ldrc', undefined, 11], ['ldrc', 25, 11], ['ldrc', 30, 11], ['wltoys', undefined, 16.5],
+    ['wltoys', 15, 15], ['wltoys', 18, 18], ['wltoys', 25, 25], ['wltoys', 30, 18],
+    ['wltoys', 24.99, 18], ['wltoys', 35, 18],
   ]) {
     for (const motor of [1, 1.4]) {
       const race = createRace(straight, [{model, motor, topKmh}])
@@ -44,6 +45,78 @@ test('club limits hold over a measured second, including boosted motors and stal
       }
       assert.ok(peak*3.6 <= expected + 1e-6)
       near((c.x-x7)*3.6, expected, .025)
+    }
+  }
+})
+
+test('K989 launch is traction limited, the straight preset needs room to build speed', () => {
+  for (const topKmh of [16.5, 25]) {
+    const race = createRace(straight, [{ model:'wltoys', topKmh }])
+    const [c] = race.cars
+    const full = [{throttle:1}]
+    stepRace(race, full, .5)
+    assert.ok(c.speed * 3.6 > 11 && c.speed * 3.6 < 15)
+    assert.ok(c.x + .1 > .95 && c.x + .1 < 1.2)
+    stepRace(race, full, .5)
+    const v = c.speed * 3.6
+    assert.ok(topKmh === 25 ? v > 20 && v < 22 : v > 15 && v < 16)
+  }
+})
+
+test('K989 open diffs give a tighter low-speed circle than spools on the same tires', () => {
+  function radius(frontDiff, rearDiff) {
+    const r = createRace({...straight, width:5}, [{model:'wltoys', frontDiff, rearDiff}])
+    stepRace(r, [{throttle:.25, steer:1}], 3)
+    const [c] = r.cars
+    assert.ok(c.damage === 0 && c.speed > .8)
+    return c.speed / c.yawRate
+  }
+  const open = radius(true,true), locked = radius(false,false)
+  assert.ok(open > .24 && open < .27)
+  for (const one of [radius(false,true),radius(true,false)]) {
+    assert.ok(open < one && one < locked)
+  }
+})
+
+test('K989 gyro countersteers through the servo, reducing the same yaw disturbance in both directions', () => {
+  const controls = Object.freeze({ throttle: 3 / specs.wltoys.maxSpeed })
+  function upset(esp, side) {
+    const race = createRace({...straight, width:10}, [{model:'wltoys', esp}])
+    const [c] = race.cars
+    c.vx = c.speed = c.u = 3
+    c.yaw = side * .2
+    c.yawRate = side * 3.6
+    let peak = 0
+    for (let tick = 0; tick < 60; tick++) {
+      const before = c.steer
+      stepRace(race, [controls])
+      peak = Math.max(peak, side * c.yaw)
+      assert.ok(Math.abs(c.steer - before) <= specs.wltoys.servo / 120 + 1e-8)
+      if (tick === 0) assert.ok(esp ? side * c.steer < 0 : c.steer === 0)
+    }
+    assert.ok(Math.abs(c.yawRate) < .01 && !c.damage)
+    return peak
+  }
+  for (const side of [-1, 1]) {
+    const stock = upset(0, side), medium = upset(.35, side), high = upset(1, side)
+    assert.ok(medium < stock * .7 && high < medium * .8)
+    near(stock, upset(undefined, side))
+  }
+})
+
+test('gyro is optional, ignores invalid values and never steers a stationary or reversing car', () => {
+  for (const [model,esp,expected] of [
+    ['ldrc', 1, 0], ['wltoys', NaN, 0], ['wltoys', '1', 0],
+    ['wltoys', -1, 0], ['wltoys', 2, 1], ['wltoys', .35, .35],
+  ]) {
+    const race = createRace(straight, [{model,esp}])
+    const [c] = race.cars
+    assert.equal(c.config.esp,expected)
+    for (const vx of [0, -1]) {
+      c.yawRate = 3
+      c.vx = vx
+      stepRace(race)
+      near(c.steer, 0)
     }
   }
 })

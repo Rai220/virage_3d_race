@@ -31,6 +31,9 @@
 <link rel="modulepreload" href="render.js">
 <link rel="modulepreload" href="sound.js">
 <link rel="modulepreload" href="net.js">
+<link rel="modulepreload" href="motion.js">
+<link rel="modulepreload" href="pilotname.js">
+<link rel="modulepreload" href="online.js">
 <link rel="modulepreload" href="lobby.js">
 </head>
 <body>
@@ -90,9 +93,23 @@
         <label class="row" data-if="solo"><span><i data-icon="path"></i>Траектория</span><input type="checkbox" id="soloLine"></label>
         <label class="row" data-if="solo"><span><i data-icon="clock"></i>Тень</span><select id="soloGhost"></select></label>
         <label class="row" data-if="solo"><span><i data-icon="camera"></i>Камера</span><select id="soloCamera"></select></label>
-        <p data-if="net">Создайте комнату для друзей или подключитесь к заезду. Трассу и число кругов выбирает ведущий.</p>
+        <label class="row pilot-row" data-if="net" hidden><span><i data-icon="users"></i>Имя пилота</span><input id="nickname" maxlength="16" placeholder="Псевдоним" autocomplete="off" spellcheck="false"></label>
       </div>
       <button class="primary start" id="start"><i data-icon="flag"></i><strong>На старт</strong><i data-icon="fast"></i></button>
+      <section id="rankings" aria-label="Общие рекорды" hidden>
+        <div class="rank-title"><i data-icon="trophy"></i><h3>Рекорды сети</h3>
+          <button class="rank-refresh" aria-label="Обновить рекорды" title="Обновить рекорды">↻</button></div>
+        <div class="rank-track"></div>
+        <div class="rank-period" role="group" aria-label="Период рекордов">
+          <button data-period="all">Всё время</button><button data-period="week">Неделя</button><button data-period="month">Месяц</button>
+        </div>
+        <div class="rank-scroll"><table aria-label="Место, имя пилота и время круга"><tbody></tbody></table></div>
+        <div class="rank-note" role="status"></div>
+        <details><summary>Как попасть в таблицу?</summary>
+          <p>Сыграйте через «Интернет». В десятку лучших попадают чистые круги без вылета, переворота, возврата и ремонта. У каждой трассы, размера и модели свой зачёт.</p>
+          <p>Неделя начинается в понедельник, месяц с первого числа по Москве. Результаты общедоступны. Придумайте игровой псевдоним без фамилии и контактов.</p>
+        </details>
+      </section>
     </section>
   </main>
   <footer>
@@ -108,7 +125,7 @@
     <div class="gameTools"><button data-action="pit" id="pitButton" hidden title="Ремонт в боксах (B или Shift + R)" aria-label="Ремонт в боксах" aria-keyshortcuts="B Shift+R"><i data-icon="pit"></i><span>Боксы</span><kbd>B</kbd></button><button data-action="reset" title="Вернуться на трассу (R)" aria-label="На трассу"><i data-icon="reset"></i></button><button data-action="camera" title="Камера (C)" aria-label="Камера"><i data-icon="camera"></i></button><button data-action="pause" title="Пауза (Esc)" aria-label="Пауза"><i data-icon="pause"></i></button></div>
     <canvas id="axleChart" width="320" height="276" aria-label="Нагрузка и скольжение четырёх колёс" hidden></canvas>
     <div id="map"><canvas width="396" height="246"></canvas></div>
-    <div id="message"></div><div id="count"></div>
+    <div id="linkState" hidden role="status"></div><div id="message"></div><div id="count"></div>
     <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div><div id="motorHeat"><span>Мотор</span><strong id="motorTemp"></strong></div></div>
     <div id="speed"><div><span id="kmh"></span> км/ч</div><div id="damage"></div></div>
     <div id="telemetry"><div><span id="steering"></span></div><div><span id="pedal"></span></div></div>

@@ -116,13 +116,24 @@ function transmission(c, request, freeSpeed) {
   transmit(r, w[3], fr, rear, rearDiff, shaft)
 }
 
+// Optional steering gyro. Only oppose rotation in excess of the driver's
+// intended turn, never add steering to compensate for understeer. The
+// correction goes through the servo and tires like the driver's command.
+function gyro(c, b, steer, u) {
+  if (!c.config.esp || u <= .45) return steer
+  const desired = min(abs(tan(steer)) * u / b.wheelbase, b.mu * c.config.grip * G / u)
+  const excess = max(0, abs(c.yawRate) - (steer * c.yawRate > 0 ? desired : 0) - .15)
+  const gain = c.config.esp * min(1, (u - .45) / .8)
+  return limit(steer - sign(c.yawRate) * gain * min(.34, .065 * excess), b.steer)
+}
+
 export function driveWheels(c, input, dt, b, maxSpeed) {
   const cfg = c.config, w = c.wheels
   const co = cos(c.yaw), si = sin(c.yaw)
   const u = c.vx * co + c.vz * si, v = c.vz * co - c.vx * si
   const gas = limit(input.throttle || 0, 1)
   const braking = clamp(input.brake || 0, 0, 1)
-  const steer = limit(input.steer || 0, 1) * b.steer * (1 - .18 * c.damage)
+  const steer = gyro(c, b, limit(input.steer || 0, 1) * b.steer, u) * (1 - .18 * c.damage)
   c.steer += limit(steer - c.steer, b.servo * dt)
 
   // Brush motor: first-order ESC response and back EMF. Brake overrides drive.
@@ -134,8 +145,11 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
   const teeth = c.gearBroken ? (c.gearPhase < .45 ? .04 : .37) : 1
   const acceleration = b.accel * cfg.motor * (1 - .22 * c.damage) * c.battery.factor * teeth
   const motor = acceleration * (pwm - u / max(.05, maxSpeed)) + rolling * pwm
+  // The K989's 2S motor pulls much harder from rest, but lifting the
+  // throttle allows the shaft to coast. Active braking stays separate.
+  const drag = pwm === 0 ? b.coast : b.lift
   const thrust = pwm * u < 0 ? sign(pwm) * b.accel * abs(gas)
-    : motor * u < 0 ? motor * (pwm === 0 ? .32 : .68) : motor
+    : motor * u < 0 ? motor * drag : motor
   suspension(c, b, dt)
 
   const peak = b.mu * cfg.grip * G
@@ -144,6 +158,11 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
   const overload = clamp((demand - 1) * .72, 0, 1) * abs(pwm) * (1 - braking)
   c.drift += (overload - c.drift) * min(1, dt * (overload > c.drift ? 19 : 9))
   const mu = b.mu * cfg.grip * (1 - c.drift * (b.suspension ? .075 : .31))
+  const nominalLoad = .25 * b.mass * G
+  // On the K989's rubber tires an overloaded contact gains less grip per
+  // newton. The resultant cornering force acts slightly aft of the hub,
+  // adding a self-aligning moment even with the optional gyro disabled.
+  const trail = b.trail * sign(u)
   for (let i = 0; i < 4; i++) {
     const t = w[i]
     // Ackermann geometry about the rear axle. The inside wheel turns more.
@@ -155,7 +174,8 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
     t.across = lateral * t.cos - forward * t.sin
     // Less grip on a driven rigid rear axle during a sustained power slide.
     const loss = i >= 2 && cfg.drive !== 'fwd' && !cfg.rearDiff && !b.suspension ? .27 * c.drift : 0
-    t.cap = t.load * mu * (1 - loss)
+    const compression = b.loadLoss * clamp(t.load / nominalLoad - 1, 0, 1)
+    t.cap = t.load * mu * (1 - loss - compression)
     t.stiffness = 3 * t.cap / max(.8, abs(t.along))
   }
   // The ESC also brakes through the motor shaft. The coasting axle of a 2WD
@@ -177,7 +197,7 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
     const x = t.fx * t.cos - t.fy * t.sin, z = t.fy * t.cos + t.fx * t.sin
     fx += x
     fz += z
-    moment += t.x * z - t.z * x
+    moment += t.x * z - t.z * x - trail * t.fy
 
     t.omega = t.treadSpeed / b.radius
     t.spin += t.omega * dt

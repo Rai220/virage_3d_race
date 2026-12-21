@@ -11,6 +11,28 @@ function random() {
   return crypto.getRandomValues(new Uint32Array(1))[0]
 }
 
+// Each chosen nickname has a separate random leaderboard identity on shared PCs.
+// This is a public pseudonym, never the short-lived private room resume token.
+let profiles = [], storageUnavailable = false
+export function pilotKey(name = '') {
+  const nick = String(name).trim().toLowerCase().slice(0, 16)
+  const key = 'virage28.pilots'
+  let storage
+  try {
+    if (!storageUnavailable) storage = globalThis.window?.localStorage
+    const local = JSON.parse(storage?.getItem(key) || 'null')
+    if (Array.isArray(local)) profiles = local.slice(0, 20).filter(p =>
+      typeof p?.nick === 'string' && p.nick.length <= 16 &&
+      typeof p.key === 'string' && /^[a-f0-9]{32}$/.test(p.key))
+  } catch {}
+  const recent = profiles.find(p => p.nick === nick)
+  const value = recent?.key || Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    n => n.toString(16).padStart(2, '0')).join('')
+  profiles = [{nick, key: value}, ...profiles.filter(p => p.nick !== nick)].slice(0, 20)
+  try { storage?.setItem(key, JSON.stringify(profiles)) } catch { storageUnavailable = true }
+  return value
+}
+
 function roomNumber(code) {
   const s = String(code ?? '').trim()
   if (!/^\d{6}$/.test(s)) throw Error('Введите шесть цифр кода комнаты.')
@@ -24,7 +46,7 @@ export function defaultRelay() {
 export function createNet(events = {}) {
   const peers = new Map()
   let id = '', code = '', mode = '', active = false, locked = false
-  let channel, heartbeat, lastHost, pendingJoin
+  let channel, link, heartbeat, lastHost, pendingJoin
   const calls = new Map()
 
   function status(text) {
@@ -34,7 +56,7 @@ export function createNet(events = {}) {
   function add(peer, stream) {
     if (peers.has(peer)) return
     if (locked && id === HOST) {
-      if (mode === 'ws') channel.send(JSON.stringify({t: 'refuse', id: peer}))
+      if (link?.ready) channel.send(JSON.stringify({t: 'refuse', id: peer}))
       return
     }
     peers.set(peer, {stream, seen: Date.now()})
@@ -56,6 +78,8 @@ export function createNet(events = {}) {
     active = false
     locked = false
     if (channel && mode === 'local') channel.postMessage({t: 'bye', from: id})
+    link?.stop()
+    link = undefined
     channel?.close()
     channel = undefined
     clearInterval(heartbeat)
@@ -73,7 +97,7 @@ export function createNet(events = {}) {
 
   function begin(kind, hosting) {
     if (active) throw Error('Сначала выйдите из комнаты.')
-    if (!['ws', 'local', 'rtc'].includes(kind)) throw Error('Неизвестный способ подключения.')
+    if (!['ws', 'online', 'local', 'rtc'].includes(kind)) throw Error('Неизвестный способ подключения.')
     mode = kind
     active = {}
     id = hosting ? HOST : ''
@@ -100,34 +124,160 @@ export function createNet(events = {}) {
     pending?.resolve(id === HOST ? code : id)
   }
 
-  function webSocket(room, address) {
+  function webSocket(room, address, name) {
     let url
     try { url = new URL(address || defaultRelay()) } catch {}
-    if (!['ws:', 'wss:'].includes(url?.protocol) || url.hash) throw Error('Проверьте адрес сервера. Он должен начинаться с ws:// или wss://.')
+    if (!['ws:', 'wss:'].includes(url?.protocol) || url.hash || url.username || url.password) {
+      throw Error('Проверьте адрес сервера. Он должен начинаться с ws:// или wss://.')
+    }
     if (globalThis.location?.protocol === 'https:' && url.protocol !== 'wss:') {
       throw Error('Для страницы HTTPS нужен адрес wss://. В клубе откройте игру по адресу локального сервера.')
     }
     if (url.pathname === '/') url.pathname = '/ws'
-    const ws = channel = new WebSocket(url)
+    const online = mode === 'online'
     const error = 'Нет связи с сервером. Проверьте его адрес и сеть.'
-    ws.onopen = () => ws.send(JSON.stringify(room ? {t: 'join', code: room} : {t: 'host'}))
-    ws.onclose = () => { if (channel === ws) close(pendingJoin ? error : DISCONNECTED) }
-    ws.onmessage = e => {
-      if (channel !== ws || typeof e.data !== 'string' || e.data.length > MAX) return
-      let m
-      try { m = JSON.parse(e.data) } catch { return }
-      if (!m) return
-      if (m.t === 'error') return close(String(m.reason || DISCONNECTED))
-      if (m.t === 'welcome' && pendingJoin) {
+    const hello = room ? {t: 'join', code: room} : {t: 'host'}
+    if (online) {
+      hello.online = true
+      hello.pilotKey = pilotKey(name)
+    }
+    let token, retry, deadline, handshake, failures = 0, lastRx = 0
+    const session = link = {
+      ready: false, reconnecting: false, ping: null, round: '',
+      stop() {
+        clearTimeout(retry)
+        clearTimeout(deadline)
+        clearTimeout(handshake)
+        if (online && channel?.readyState === 1 && session.ready) channel.send('{"t":"bye"}')
+        globalThis.removeEventListener?.('pagehide', exitPage)
+      }
+    }
+
+    function exitPage(e) {
+      if (!e.persisted && link === session) close()
+    }
+
+    function testConnection() {
+      if (!session.ready || channel?.readyState !== 1) return
+      if (Date.now() - lastRx > 7000) return lost(channel)
+      channel.send(JSON.stringify({t: 'ping', n: Math.round(performance.now())}))
+    }
+
+    function lost(ws) {
+      if (channel !== ws || link !== session) return
+      session.ready = false
+      channel = null
+      ws?.close()
+      clearTimeout(handshake)
+      clearInterval(heartbeat)
+      if (!online || (!token && failures >= 3)) return close(pendingJoin ? error : DISCONNECTED)
+      if (token && !session.reconnecting) {
+        session.reconnecting = true
+        session.ping = null
+        deadline = setTimeout(() => {
+          if (link !== session) return
+          status('Не удалось восстановить связь.')
+          close(DISCONNECTED)
+        }, 20000)
+        status('Связь прервалась. Подключаемся снова…')
+        events.onLink?.(false)
+      }
+      if (link !== session) return
+      retry = setTimeout(open, Math.min(2400, 250 * 2 ** failures++) + random() % 100)
+    }
+
+    function peerLink(peer, up) {
+      if (!peers.has(peer)) return
+      events.onPeerLink?.(peer, up)
+      if (!up) return
+      // Replay only durable race controls. Inputs and positions are always live.
+      if (id === HOST) {
+        if (session.start) send(session.start, peer)
+        else {
+          send({t: 'end'}, peer)
+          if (session.roster) send(session.roster, peer)
+        }
+      } else if (session.config) send(session.config)
+    }
+
+    function welcome(ws, m) {
+      clearTimeout(handshake)
+      failures = 0
+      session.ready = true
+      if (online) {
+        if (typeof m.token !== 'string' || !m.token) return close('Обновите сервер игры.')
+        heartbeat = setInterval(testConnection, 2000)
+        testConnection()
+      }
+      if (pendingJoin) {
         id = m.id
         code = m.code
+        token = m.token
         connected()
-      } else if (m.t === 'join' && id === HOST) add(m.id)
-      else if (m.t === 'leave') remove(m.id)
-      else if (m.t === 'data') receive(m.id, m.data)
+      } else if (session.reconnecting) {
+        if (m.id !== id || m.code !== code || m.token !== token) return close(DISCONNECTED)
+        clearTimeout(deadline)
+        session.reconnecting = false
+        if (id === HOST) ws.send(JSON.stringify({t: 'lock', locked}))
+        // A pilot may have left or joined just as we lost the old connection.
+        const current = [...m.present, ...m.away]
+        for (const peer of peers.keys()) if (!current.includes(peer)) remove(peer)
+        for (const peer of current) {
+          if (!peers.has(peer)) add(peer)
+          peerLink(peer, m.present.includes(peer))
+        }
+        status('Связь восстановлена')
+        events.onLink?.(true)
+      }
     }
-    status('Подключение к серверу…')
-    return waiting(8000, error)
+
+    function open() {
+      if (link !== session) return
+      const ws = channel = new WebSocket(url)
+      if (token) handshake = setTimeout(() => lost(ws), 5000)
+      ws.onopen = () => {
+        if (channel !== ws) return ws.close()
+        ws.send(JSON.stringify(token ? {t: 'resume', code, id, token} : hello))
+      }
+      ws.onclose = () => lost(ws)
+      ws.onmessage = e => {
+        if (channel !== ws || typeof e.data !== 'string' || e.data.length > MAX) return
+        let m
+        try { m = JSON.parse(e.data) } catch { return }
+        if (!m) return
+        lastRx = Date.now()
+        if (m.t === 'error') {
+          const message = String(m.reason || DISCONNECTED)
+          if (session.reconnecting) status(message)
+          return close(message)
+        }
+        if (!session.ready) {
+          if (m.t === 'welcome') welcome(ws, m)
+          return
+        }
+        if (m.t === 'join' && id === HOST) add(m.id)
+        else if (m.t === 'leave') remove(m.id)
+        else if (m.t === 'link') peerLink(m.id, m.connected)
+        else if (m.t === 'pong' && Number.isSafeInteger(m.n)) {
+          session.ping = Math.max(0, Math.round(performance.now()) - m.n)
+          events.onPing?.(session.ping)
+        } else if (m.t === 'data') {
+          if (online && m.id === HOST) {
+            if (m.data?.t === 'start' && m.round) {
+              if (m.round === session.round) return
+              if (session.round) receive(HOST, {t: 'end'})
+              session.round = m.round
+            } else if (m.data?.t === 'end') session.round = ''
+          }
+          receive(m.id, m.data)
+        }
+      }
+    }
+
+    status(online ? 'Открываем сервер. Первый запуск может занять несколько секунд…' : 'Подключение к серверу…')
+    open()
+    if (online) globalThis.addEventListener?.('pagehide', exitPage)
+    return waiting(online ? 25000 : 8000, error)
   }
 
   // BroadcastChannel doesn't announce a closed tab or a crashed renderer.
@@ -287,7 +437,7 @@ export function createNet(events = {}) {
     return reply.key
   }
 
-  async function connect(kind, hosting, room, url) {
+  async function connect(kind, hosting, room, url, name) {
     begin(kind, hosting)
     const attempt = active
     try {
@@ -301,7 +451,7 @@ export function createNet(events = {}) {
       }
       const number = hosting ? '' : roomNumber(room)
       if (kind === 'local') return local(number)
-      return webSocket(number, url)
+      return webSocket(number, url, name)
     } catch (err) {
       if (active === attempt) close()
       throw err
@@ -311,7 +461,7 @@ export function createNet(events = {}) {
   function setLocked(value) {
     if (id !== HOST || !active) return
     locked = !!value
-    if (mode === 'ws' && channel.readyState === 1) channel.send(JSON.stringify({t: 'lock', locked}))
+    if (link?.ready && channel.readyState === 1) channel.send(JSON.stringify({t: 'lock', locked}))
     if (locked) {
       for (const [key, call] of calls) if (!peers.has(key)) call.stop()
     }
@@ -323,10 +473,22 @@ export function createNet(events = {}) {
       channel.postMessage({t: 'data', data, from: id, to: to || (id === HOST ? '' : HOST)})
       return true
     }
-    const text = JSON.stringify(mode === 'ws' ? {t: 'data', data, to} : data)
+    if (mode === 'online' && !to) {
+      if (id === HOST) {
+        if (data?.t === 'start') {
+          link.start = data
+          link.round = random().toString(36) + random().toString(36)
+        } else if (data?.t === 'end') link.start = null
+        else if (data?.t === 'roster') link.roster = data
+      } else if (data?.t === 'config') link.config = data
+    }
+    if (link && !link.ready) return false
+    const round = data?.t === 'start' ? link?.round : undefined
+    const text = JSON.stringify(link ? {t: 'data', data, to, round} : data)
     if (text.length > (MAX - 128) / 3 && new TextEncoder().encode(text).length > MAX - 128) return false
-    if (mode === 'ws') {
-      if (channel.readyState !== 1 || channel.bufferedAmount > 256 * 1024) return false
+    if (link) {
+      if (channel.readyState !== 1) return false
+      if (channel.bufferedAmount > 32 * 1024 && (data?.t === 'state' || data?.t === 'input')) return false
       channel.send(text)
     } else {
       for (const [key, {stream}] of peers) {
@@ -337,10 +499,13 @@ export function createNet(events = {}) {
   }
 
   return {
-    host: (kind, url) => connect(kind, true, '', url),
-    join: (kind, room, url) => connect(kind, false, room, url),
+    host: (kind, url, name) => connect(kind, true, '', url, name),
+    join: (kind, room, url, name) => connect(kind, false, room, url, name),
     invite, cancelInvite, accept, send, setLocked, close: () => close(),
     get id() { return id },
+    get ping() { return link?.ping ?? null },
+    get online() { return mode === 'online' },
+    get reconnecting() { return !!link?.reconnecting },
     get code() { return code },
     get peers() { return Array.from(peers.keys()) }
   }
