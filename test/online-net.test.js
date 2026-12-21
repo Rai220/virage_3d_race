@@ -157,6 +157,74 @@ for (const kind of ['online','ws']) {
   })
 }
 
+test('ws · in the club, a cut connection returns to its seat in the same race', async t => {
+  const observed = []
+  const {url, sockets} = await fixture(t, {publicMode:false,
+    board:{observe:(...args) => observed.push(args), drop() {}}})
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('ws', url)
+  const id = await guest.net.join('ws', code, url)
+  await until(() => host.net.peers.length && host.net.ping !== null && guest.net.ping !== null)
+  host.net.send(start(lineup(id)))
+  host.net.setLocked(true)
+  await until(() => guest.messages.length)
+  for (const [n, player] of [guest, host].entries()) {
+    sockets[n ? 0 : 1].destroy()
+    await until(() => player.links.length === 2)
+    assert.deepEqual(player.links, [false, true])
+  }
+  await until(() => guest.peerLinks.at(-1)?.[1])
+  host.net.send({t:'state', time:2})
+  guest.net.send({t:'input', g:.3})
+  await until(() => guest.messages.at(-1).t === 'state' && host.messages.length)
+  assert.equal(guest.messages.filter(m => m.t === 'start').length, 1)
+  assert.equal(guest.net.id, id)
+  assert.deepEqual([host.left, host.closed, guest.closed], [[], [], []])
+  // Club races are not part of the public records.
+  assert.equal(observed.length, 0)
+  guest.net.close()
+  await until(() => host.left.length)
+  assert.deepEqual(host.left, [id])
+})
+
+test('ws · a closed page gives its seat back at once, a broken connection keeps it', async t => {
+  const {url, sockets} = await fixture(t, {publicMode:false})
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('ws', url)
+  const id = await guest.net.join('ws', code, url)
+  await until(() => host.net.peers.length)
+  // Masked close frames as the browser sends them, without a code and with 1001.
+  sockets[1].emit('data', Buffer.from([0x88,0x80,0,0,0,0]))
+  await until(() => host.peerLinks.length === 2)
+  assert.deepEqual(host.peerLinks, [[id,false],[id,true]])
+  assert.deepEqual(host.left, [])
+  sockets[2].emit('data', Buffer.from([0x88,0x82,0,0,0,0,0x03,0xe9]))
+  await until(() => host.left.length)
+  assert.deepEqual(host.left, [id])
+  assert.equal(host.peerLinks.length, 2)
+})
+
+test('online · a start lost with the connection still counts for the records', async t => {
+  const starts = []
+  const {url, sockets} = await fixture(t, {
+    board:{observe:(room, seat, data) => { if (data.t === 'start') starts.push(data) }, drop() {}}
+  })
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('online', url)
+  const id = await guest.net.join('online', code, url)
+  await until(() => host.net.peers.length && host.net.ping !== null)
+  // The packet leaves the browser but never reaches the server.
+  sockets[0].removeAllListeners('data')
+  host.net.send(start(lineup(id)))
+  await wait(30)
+  assert.deepEqual([starts.length, guest.messages.length], [0, 0])
+  sockets[0].destroy()
+  await until(() => host.links.length === 2 && guest.messages.length)
+  await wait(50)
+  assert.equal(starts.length, 1)
+  assert.deepEqual(guest.messages, [start(lineup(id))])
+})
+
 test('online · a stolen room number cannot resume a seat, stale seats expire', async t => {
   const {url, sockets} = await fixture(t, {resumeMs:100})
   const host = pilot(t), guest = pilot(t)

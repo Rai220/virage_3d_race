@@ -67,9 +67,10 @@ function wire(socket, head, onMessage, onDrop) {
   }
   const peer = {
     send(msg, encoded) {
+      const body = encoded || Buffer.from(JSON.stringify(msg))
       // Drop superseded positions instead of accumulating a long steering delay.
-      if (socket.writableLength > 32768 && msg.data?.t === 'state') return
-      frame(1, encoded || Buffer.from(JSON.stringify(msg)))
+      if (msg.data?.t === 'state' && socket.writableLength > Math.max(4096, 4 * body.length)) return
+      frame(1, body)
     },
     stop(reason) {
       if (peer.stopped) return
@@ -106,7 +107,12 @@ function wire(socket, head, onMessage, onDrop) {
       const payload = buf.subarray(header + 4, end)
       for (let i = 0; i < n; i++) payload[i] ^= buf[header + i % 4]
       buf = buf.subarray(end)
-      if (op === 8) return peer.stop()
+      if (op === 8) {
+        // Code 1001 means that the browser has closed the page. Nobody will
+        // come back for this seat. A broken connection sends no such code.
+        peer.left = n >= 2 && payload.readUInt16BE(0) === 1001
+        return peer.stop()
+      }
       if (op === 9) { frame(10, payload); continue }
       if (op === 10) { live = true; continue }
       if (op !== (parts.length ? 0 : 1) || bytes + n > MAX || parts.length > 64) return socket.destroy()
@@ -195,7 +201,8 @@ export function createRelay({
   function createSeat(room, id, msg) {
     return {
       id, room, pilotKey: msg.online ? msg.pilotKey : null,
-      token: msg.online ? randomBytes(24).toString('base64url') : null,
+      // Only a game that can come back with a token gets its seat kept.
+      token: msg.online || msg.resume ? randomBytes(24).toString('base64url') : null,
       send(packet, encoded) { this.socket?.send(packet, encoded) }
     }
   }
@@ -311,7 +318,7 @@ export function createRelay({
       } else if (hosting && (msg.data.t === 'start' || msg.data.t === 'end')) room.finished = false
     }
     if (!room.finished) active(room)
-    if (!msg.to && board && seat.token) board.observe(room, seat, msg.data)
+    if (!msg.to && board && seat.pilotKey) board.observe(room, seat, msg.data)
     const data = {t: 'data', id, data: msg.data}
     if (hosting && msg.round && typeof msg.round === 'string' && msg.round.length < 32) data.round = msg.round
     if (!hosting) room.host.send(data)
@@ -329,7 +336,7 @@ export function createRelay({
     const seat = client.seat
     if (!seat || seat.deleted || seat.socket !== client) return
     seat.socket = null
-    if (!seat.token) return remove(seat)
+    if (!seat.token || client.left) return remove(seat)
     notify(seat, false)
     seat.timeout = setTimeout(() => remove(seat), resumeMs)
     seat.timeout.unref()

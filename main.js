@@ -10,6 +10,8 @@ import {sameClass} from './raceclass.js'
 import {createLobby} from './lobby.js'
 import {unlock,beep,updateSound} from './sound.js'
 import {fields,guestMotion,replayState,validFrame} from './motion.js'
+import {commandTimeline} from './timeline.js'
+import {every} from './ticker.js'
 import {createRace,stepRace,specs} from './sim.js'
 import {createRenderer} from './render.js'
 // Resolve the lightweight renderer before a pilot can join. A guest must be
@@ -345,6 +347,8 @@ const down=new Set(),analog={steer:0,throttle:0}
 let keyWheel=0,keyGas=0,requestReset=false,requestPit=false,usedHelp=false
 const move=(v,to,d)=>v+value(to-v,-d,d)
 const driving=()=>race&&watching<0&&!ended&&!paused&&!modal.open
+// During the start lights the car already stands in its place, undamaged.
+const underway=()=>driving()&&!countdown
 function clear(){
   down.clear();keyWheel=keyGas=analog.steer=analog.throttle=0;requestReset=false
   requestPit=false
@@ -353,12 +357,12 @@ function clear(){
   pad.clear();moveSticks()
 }
 function requestPitStop(){
-  if(!driving())return
+  if(!underway())return
   const c=race.cars[player]
   if(!c.damage&&!c.empty&&c.soc>=.75){toast('Ремонт и замена батареи пока не нужны');return}
   requestPit=true
 }
-function reset(){if(driving())requestReset=true}
+function reset(){if(underway())requestReset=true}
 function camera(){
   if(!driving()&&watching<0)return
   opt.cam=limited?(opt.cam===0?3:0):(opt.cam+1)%cameras.length
@@ -556,7 +560,7 @@ function hud(inp,scene,focus){
     if(!c.finished)sfx('lap')
     usedHelp=opt.assist
   }
-  const digit=countdown>0?Math.ceil(countdown):race.time<.65?'СТАРТ':''
+  const digit=waiting?'':countdown>0?Math.ceil(countdown):race.time<.65?'СТАРТ':''
   if(signal!==digit){
     if(digit!=='')sfx(digit==='СТАРТ'?'start':'count')
     signal=digit;$('count').textContent=digit
@@ -584,7 +588,7 @@ function hud(inp,scene,focus){
   $('damage').style.color=c.damage>.005||hot?'#ff9282':''
   const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
   const issue=c.flipped?'Переворот':c.offTrack?'Вылет':''
-  $('message').textContent=watching>=0?(c.inPit?'В боксах':issue||trouble||''):c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
+  $('message').textContent=waiting?(performance.now()-launched>600?'Ждём пилотов…':''):watching>=0?(c.inPit?'В боксах':issue||trouble||''):c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
     c.broken||c.empty?trouble+' · '+($('touch').hidden?'B — в боксы':'Нажмите «Боксы»'):
     issue?issue+' · '+($('touch').hidden?'Нажмите R':'Нажмите ↻'):
     c.gearBroken&&c.impact>.08?'Шестерни повреждены. Можно ехать дальше':
@@ -614,7 +618,7 @@ const lobby=createLobby({
     $('linkState').textContent=self?'Восстанавливаем связь…':'Ждём ведущего…'
     if(!guest||!linkPaused)clock=performance.now()
     if(linkPaused){clear();feedback?.clear()}
-    else {lastSent=0;toast('Связь восстановлена')}
+    else {lastSent=0;heardAt=performance.now();toast('Связь восстановлена')}
   },
   onLaunch:launchRoom,onMessage:receive,
   onDisconnect(reason){if(network){toMenu();toast(reason)}},
@@ -649,8 +653,10 @@ $('start').onclick=()=>{
   if(opt.sound)unlock()
   if(opt.mode==='net')room();else solo()
 }
-let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,paintTime
-let dirty=false,feedback,ack,lastCommand
+let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,remote,paintTime
+let dirty=false,feedback,lastCommand,settling=0
+// The lights of a network race are held until every pilot can see the track.
+let waiting=false,patience=0,painted=false,launched=0,heardAt=0
 function launch(data){
   if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length||
     !data.configs.every(c=>c&&typeof c==='object'))return
@@ -695,13 +701,14 @@ function launch(data){
   coach=new LapCoach()
   lapsSeen=showLapUntil=accum=frames=lastSent=0
   countdown=3;signal=null;usedHelp=opt.assist
-  inputs=cars.map(()=>({}));lastArrival=cars.map(()=>0)
-  feedback=guest?guestMotion(race,player,lobby.net.online):null
-  ack=cars.map(()=>0);lastCommand=null
+  inputs=cars.map(()=>({}));remote=cars.map(commandTimeline)
+  feedback=guest?guestMotion(race,player,true):null
+  lastCommand=null
   lastInput={steer:0,brake:0,throttle:0}
-  clock=paintTime=stamp=fpsTime=performance.now()
-  cancelAnimationFrame(frame);clearInterval(timer)
-  if(network)timer=setInterval(()=>tick(performance.now()),16)
+  waiting=network;patience=10;painted=false;settling=0
+  clock=paintTime=stamp=fpsTime=launched=heardAt=performance.now()
+  cancelAnimationFrame(frame);timer?.()
+  timer=network?every(16,()=>tick(performance.now())):null
   frame=requestAnimationFrame(loop)
 }
 function pause(){
@@ -807,7 +814,7 @@ function scoreboard(){
 }
 function toMenu(stay=false){
   stopWatching()
-  clearInterval(timer);cancelAnimationFrame(frame);clear();dismiss()
+  timer?.();timer=null;cancelAnimationFrame(frame);clear();dismiss()
   if(guest&&race)opt.model=race.cars[player].config.model
   if(guest&&lobby.net.online&&race){
     opt.track=race.track.id
@@ -829,8 +836,9 @@ function snapshot(now){
     c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll],
     c.wheels.map(w=>[Math.round(w.angle*1e4),Math.round(w.spin*1e3),Math.round(w.omega*10),
       Math.round(w.travel*1e5),Math.round(w.skid*100),Math.round(w.load*100)])])
-  const drive=lobby.net.online?race.cars.map((c,i)=>i?replayState(c,now-lastArrival[i]):null):undefined
-  lobby.net.send({t:'state',time:race.time,cd:countdown,cars,ack:lobby.net.online?ack:undefined,drive})
+  const heard=remote.map(r=>r.progress(now))
+  const drive=race.cars.map((c,i)=>i?replayState(c,heard[i].age):null)
+  lobby.net.send({t:'state',time:race.time,cd:countdown,wait:waiting||undefined,cars,ack:heard.map(h=>h.ack),drive})
 }
 function receive(id,data){
   if(data.t==='start'&&!race&&screen==='lobby'){
@@ -845,13 +853,14 @@ function receive(id,data){
   if(data.t==='input'&&!guest){
     const i=ids.indexOf(id)
     if(i<=0)return
-    inputs[i]={steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),reset:!!data.r||!!inputs[i].reset,pit:!!data.p||!!inputs[i].pit}
-    ack[i]=Number.isFinite(data.n)?data.n:0
-    lastArrival[i]=performance.now()
+    const now=performance.now()
+    remote[i].push({steer:value(data.s,-1,1,0),throttle:value(data.g,-1,1,0),brake:value(data.b,0,1),
+      reset:data.r,pit:data.p},data.n,now,now-clock<100)
     return
   }
   if(data.t!=='state'||!guest||!validFrame(data,race))return
   countdown=value(data.cd,0,3);race.time=data.time
+  waiting=!!data.wait;heardAt=performance.now()
   for(let i=0;i<data.cars.length;i++){
     const c=race.cars[i],a=data.cars[i]
     fields.forEach((k,j)=>c[k]=a[0][j])
@@ -876,10 +885,26 @@ function finishCount(){
   for(const c of race.cars)if(c.finished)n++
   return n
 }
+// Run after everything that is already in the event queue. Unlike a timer,
+// a message channel keeps its pace in a hidden tab.
+function settle(fn){
+  const channel=new MessageChannel()
+  channel.port1.onmessage=()=>{channel.port1.close();fn()}
+  channel.port2.postMessage(0)
+}
 function tick(now){
   if(!race||linkPaused||!network&&(paused||ended))return
   const dt=value((now-clock)/1000,0,network?1.2:.25)
   if(dt<.001)return
+  // After a long frame the guests' packets are already waiting in the event
+  // queue. Let them in before simulating the time this tab has missed.
+  if(network&&!guest&&dt>.1&&settling<2){
+    if(!settling){
+      settling=1
+      settle(()=>{settling=2;tick(performance.now());settling=0})
+    }
+    return
+  }
   clock=now
   const idle=network&&ended&&race.cars.every(c=>c.finished)
   const send=network&&(now-lastSent>=(idle?1000:38)||requestReset||requestPit)
@@ -889,6 +914,8 @@ function tick(now){
     stamp=now
   }else if(!driving())lastInput={steer:0,throttle:0,brake:1}
   if(guest){
+    // The first command tells the host that this pilot is ready.
+    if(!painted&&!document.hidden)return
     // Send changes on the next frame instead of waiting for a 25 Hz snapshot.
     const changed=feedback.input&&now-lastSent>=15&&(!lastCommand||
       lastInput.brake!==lastCommand.brake||Math.abs(lastInput.steer-lastCommand.steer)>.01||
@@ -908,16 +935,21 @@ function tick(now){
   }
   const step=1/120
   const finishedBefore=network?finishCount():0
-  accum+=dt
+  if(waiting){
+    // Someone who never answers can hold the others up for ten seconds.
+    patience-=dt
+    waiting=patience>0&&(!painted&&!document.hidden||
+      remote.some((r,i)=>i>0&&!r.heard&&!race.cars[i].config.ai))
+  }else accum+=dt
   inputs[0]=lastInput
-  if(network)for(let i=1;i<inputs.length;i++)if(now-lastArrival[i]>480)inputs[i]={brake:1}
+  if(network&&dt>.1)for(const r of remote)r.excuse(dt*1000)
   while(accum>=step){
     accum-=step
+    if(network)for(let i=1;i<inputs.length;i++)inputs[i]=remote[i].play(now-accum*1000)
     if(countdown>0){countdown=Math.max(0,countdown-step);continue}
     stepRace(race,inputs,step)
     if(!ended&&watching<0)coach.observe(race,race.cars[player])
     requestReset=requestPit=false
-    if(network)for(let i=1;i<inputs.length;i++)inputs[i].reset=inputs[i].pit=false
   }
   if(send||network&&finishCount()>finishedBefore){
     lastSent=now;snapshot(now);dirty=true
@@ -929,6 +961,14 @@ function loop(now){
   const dt=value((now-paintTime)/1000,.001,.15);paintTime=now
   tick(performance.now())
   if(linkPaused)return
+  if(guest&&!ended){
+    // The connection works but the host's tab does not answer.
+    const silent=now-heardAt>900
+    if($('linkState').hidden===silent){
+      $('linkState').textContent='Ждём ведущего…'
+      $('linkState').hidden=!silent
+    }
+  }
   if(ended||paused&&!network){
     if(ended&&dirty){scoreboard();dirty=false}
     return
@@ -945,6 +985,7 @@ function loop(now){
       steer:car.steer/specs[car.config.model].steer,throttle:car.u/ratedSpeed(car.config),brake:car.braking
     }
     renderer.render(scene,focus,opt.cam,opt.line,dt,ghost,controls,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
+    painted=true
     hud(controls,scene,focus)
     if(!countdown&&opt.sound)updateSound(car,controls,true)
   }

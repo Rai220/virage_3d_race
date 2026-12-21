@@ -409,6 +409,8 @@ export function createLobby(events) {
         field.value = address.href
         find('.vl-share').append(button, field)
         copyTo(button, field)
+      }
+      if (mode !== 'local') {
         find('.vl-count').before(Object.assign(document.createElement('span'), {className:'vl-ping'}))
         ping(net.ping)
       }
