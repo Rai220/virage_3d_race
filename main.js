@@ -8,7 +8,7 @@ import {Controls} from './inputs.js'
 import {createRecords,invitation} from './online.js'
 import {createLobby} from './lobby.js'
 import {unlock,beep,updateSound} from './sound.js'
-import {fields,predictor,validFrame} from './motion.js'
+import {fields,guestMotion,replayState,validFrame} from './motion.js'
 import {createRace,stepRace,specs} from './sim.js'
 import {createRenderer} from './render.js'
 // Resolve the lightweight renderer before a pilot can join. A guest must be
@@ -464,11 +464,11 @@ function setupMap(t){
   const [x,y]=mapXY(t.points[0])
   m.fillStyle='#fff';m.fillRect(x-3,y-12,6,24)
 }
-function drawMap(){
+function drawMap(scene){
   map.clearRect(0,0,396,246)
   map.drawImage(mapPic,0,0)
   for(let n=1;n<=race.cars.length;n++){
-    const b=race.cars[(player+n)%race.cars.length]
+    const b=scene.cars[(player+n)%race.cars.length]
     map.save();map.translate(...mapXY(b));map.rotate(b.yaw)
     map.beginPath()
     if(b.index===player){map.moveTo(20,0);map.lineTo(-12,13);map.lineTo(-8,0);map.lineTo(-12,-13);map.closePath()}
@@ -526,7 +526,7 @@ function wheelLoads(c){
   g.font='500 11px Golos, sans-serif'
   g.fillText(air?'Нет контакта':slipping?'Скольжение':'Сцепление',80,125)
 }
-function hud(inp){
+function hud(inp,scene){
   const c=race.cars[player], elapsed=race.time-c.lapStart
   wheelLoads(c)
   if(c.laps.length>lapsSeen){
@@ -572,9 +572,9 @@ function hud(inp){
   $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
   $('pedal').style.background=inp.brake||inp.throttle<0?'#ff6355':'#5ce2a3'
   $('cockpit').hidden=limited||opt.cam!==1||c.offTrack||c.flipped||c.y>0
-  $('wheel').style.transform='rotate('+c.steer*3.6+'rad)'
+  $('wheel').style.transform='rotate('+scene.cars[player].steer*3.6+'rad)'
   $('map').hidden=opt.cam>=2||(opt.loads&&(!$('touch').hidden||innerHeight<550))
-  if(!$('map').hidden)drawMap()
+  if(!$('map').hidden)drawMap(scene)
 }
 let linkPaused=false
 const lobby=createLobby({
@@ -590,7 +590,7 @@ const lobby=createLobby({
     $('linkState').hidden=!linkPaused
     $('linkState').textContent=self?'Восстанавливаем связь…':'Ждём ведущего…'
     if(!guest||!linkPaused)clock=performance.now()
-    if(linkPaused){clear();snap=null}
+    if(linkPaused){clear();feedback?.clear()}
     else {lastSent=0;toast('Связь восстановлена')}
   },
   onLaunch:launchRoom,onMessage:receive,
@@ -625,7 +625,7 @@ $('start').onclick=()=>{
   if(opt.sound)unlock()
   if(opt.mode==='net')room();else solo()
 }
-let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,snap,paintTime
+let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,paintTime
 let dirty=false,feedback,ack,lastCommand
 function launch(data){
   if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length||
@@ -671,9 +671,9 @@ function launch(data){
   lapsSeen=showLapUntil=accum=frames=lastSent=0
   countdown=3;signal=null;usedHelp=opt.assist
   inputs=cars.map(()=>({}));lastArrival=cars.map(()=>0)
-  feedback=guest&&lobby.net.online?predictor(t,cars[player]):null
+  feedback=guest?guestMotion(race,player,lobby.net.online):null
   ack=cars.map(()=>0);lastCommand=null
-  snap=null;lastInput={steer:0,brake:0,throttle:0}
+  lastInput={steer:0,brake:0,throttle:0}
   clock=paintTime=stamp=fpsTime=performance.now()
   cancelAnimationFrame(frame);clearInterval(timer)
   if(network)timer=setInterval(()=>tick(performance.now()),16)
@@ -759,14 +759,15 @@ function toMenu(stay=false){
 
 // The host simulates the entire field. Replicate only the observable state at 25 Hz.
 // Clients predict the short gap between snapshots for rendering, never for timing laps.
-function snapshot(){
+function snapshot(now){
   const cars=race.cars.map(c=>[
-    fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)*1e-5),
+    fields.map(k=>k==="lapStart"||k==="finishTime"?c[k]:Math.round(c[k]*1e5)/1e5),
     c.laps,c.flipped,c.offTrack,c.broken,c.finished,c.gearBroken,c.inPit,c.empty,
     c.shell&&[c.shell.x,c.shell.y,c.shell.z,c.shell.yaw,c.shell.pitch,c.shell.roll],
     c.wheels.map(w=>[Math.round(w.angle*1e4),Math.round(w.spin*1e3),Math.round(w.omega*10),
       Math.round(w.travel*1e5),Math.round(w.skid*100),Math.round(w.load*100)])])
-  lobby.net.send({t:'state',time:race.time,cd:countdown,cars,ack:lobby.net.online?ack:undefined})
+  const drive=lobby.net.online?race.cars.map((c,i)=>i?replayState(c,now-lastArrival[i]):null):undefined
+  lobby.net.send({t:'state',time:race.time,cd:countdown,cars,ack:lobby.net.online?ack:undefined,drive})
 }
 function receive(id,data){
   if(data.t==='start'&&!race&&screen==='lobby'){
@@ -804,8 +805,7 @@ function receive(id,data){
       {x:p[0],y:p[1],z:p[2],yaw:p[3],pitch:p[4],roll:p[5]}:null
   }
   if(!ended)coach.observe(race,race.cars[player])
-  snap={at:performance.now(),cars:data.cars}
-  feedback?.reset(race.cars[player],snap.at,data.ack?.[player],countdown,race.time)
+  feedback.frame(data,performance.now())
   dirty=true
 }
 function finishCount(){
@@ -820,27 +820,27 @@ function tick(now){
   clock=now
   const idle=network&&ended&&race.cars.every(c=>c.finished)
   const send=network&&(now-lastSent>=(idle?1000:38)||requestReset||requestPit)
-  if(driving()&&(!guest||send||feedback)){
+  if(driving()&&(!guest||send||feedback?.input)){
     lastInput=readInput(Math.min(.08,(now-stamp)*.001))
     usedHelp||=opt.assist
     stamp=now
   }else if(!driving())lastInput={steer:0,throttle:0,brake:1}
   if(guest){
     // Send changes on the next frame instead of waiting for a 25 Hz snapshot.
-    const changed=feedback&&now-lastSent>=15&&(!lastCommand||
+    const changed=feedback.input&&now-lastSent>=15&&(!lastCommand||
       lastInput.brake!==lastCommand.brake||Math.abs(lastInput.steer-lastCommand.steer)>.01||
       Math.abs(lastInput.throttle-lastCommand.throttle)>.01)
     if(send||changed){
       const {steer:s,throttle:g,brake:b,reset:r,pit:p}=lastInput
-      if(lobby.net.send({t:'input',s,g,b,r,p,n:feedback?now:undefined})){
-        feedback?.input(now,lastInput)
+      if(lobby.net.send({t:'input',s,g,b,r,p,n:feedback.input?now:undefined})){
+        feedback.input?.(now,lastInput)
         lastCommand=lastInput;lastSent=now;requestReset=requestPit=false
       }
     }
     return
   }
   if(idle){
-    if(send){lastSent=now;snapshot()}
+    if(send){lastSent=now;snapshot(now)}
     return
   }
   const step=1/120
@@ -857,7 +857,7 @@ function tick(now){
     if(network)for(let i=1;i<inputs.length;i++)inputs[i].reset=inputs[i].pit=false
   }
   if(send||network&&finishCount()>finishedBefore){
-    lastSent=now;snapshot();dirty=true
+    lastSent=now;snapshot(now);dirty=true
   }
 }
 function loop(now){
@@ -870,22 +870,14 @@ function loop(now){
     if(ended&&dirty){scoreboard();dirty=false}
     return
   }
-  if(guest&&snap){
-    const lag=value((now-snap.at)*.001,0,.075)
-    race.cars.forEach((c,i)=>{
-      const p=snap.cars[i][0]
-      c.x=p[0]+lag*c.vx;c.z=p[1]+lag*c.vz;c.yaw=p[2]+lag*c.yawRate
-      c.wheels.forEach((w,j)=>{w.spin=snap.cars[i][10][j][1]/1000+lag*w.omega})
-    })
-    feedback?.draw(race.cars[player],performance.now())
-  }
+  const scene=feedback?feedback.draw(now):race
   const c=race.cars[player]
   if(!paused){
     const recorded=opt.videoGhost&&race.track.id==='virage'&&race.track.scale===1&&c.config.model==='ldrc'
     const elapsed=race.time-(recorded&&!c.laps.length?(coach.stripeTime??Infinity):c.lapStart)
     const ghost=opt.ghost&&race.cars.length===1&&!network?(recorded?clubGhost(elapsed):coach.ghost(elapsed)):null
-    renderer.render(race,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
-    hud(lastInput)
+    renderer.render(scene,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
+    hud(lastInput,scene)
     if(!countdown&&opt.sound)updateSound(c,lastInput,true)
   }
   if(c.finished){if(lapsSeen<c.laps.length)record(c);results();return}

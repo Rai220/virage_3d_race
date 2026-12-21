@@ -11,7 +11,7 @@ attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
 uniform vec3 eye,forward,right,up,pos,X,Y,Z;
 uniform vec2 lens,sticks;
 uniform float overview;
-uniform vec4 axle[4],travel; uniform mediump vec4 lamps;
+uniform vec4 axle[4],travel;
 uniform vec2 signalState;
 varying vec4 col; varying vec2 tex; varying float dist;
 void main() {
@@ -48,12 +48,6 @@ void main() {
     tex=(w.xz+r.xz*1.72/(.42+abs(r.y)))*vec2(.51,.64);
     col.a=tint.a==4.?3.:4.;
     col.rgb*=.91+.11*cos(w.x*3.5+w.z*1.6)+.06*cos(w.z*5.8-w.x*1.7);
-  }else if(tint.a==10.){
-    col.rgb=mix(vec3(.62,.055,.075),vec3(1.,.25,.12),lamps.x)*lamps.z;
-  }else if(tint.a==11.){
-    col.rgb=mix(vec3(.47,.18,.12),vec3(.96,.99,1.),lamps.y)*lamps.z;
-  }else if(tint.a==12.){
-    col.rgb*=lamps.z;
   }else if(tint.a==13.){
     // Timing loop: red countdown, green start, then a short amber pulse on a lap.
     float on=step(uv.x,signalState.x);
@@ -70,22 +64,11 @@ const fs=`
 precision mediump float;
 varying vec4 col; varying vec2 tex; varying float dist;
 uniform sampler2D atlas; uniform float ghost;
-uniform vec4 lamps; uniform float lift;
+uniform float lift;
 void main(){
   vec3 c=col.rgb;
   float a=1.;
-  if(col.a<-1.5){
-    // Soft pools of LED light on the floor. Glowing pixels use a separate
-    // alpha layer, so black carpet and white paint retain their grain.
-    vec2 offset=tex-.5;
-    float d=dot(offset,offset)*4.;
-    float fade=max(0.,1.-d);
-    a=fade*fade*lamps.z;
-    if(col.a< -2.5){
-      c=mix(c,vec3(.93,.96,1.),lamps.y);
-      a*=.13+.48*max(lamps.x,lamps.y);
-    }else a*=.23;
-  }else if(col.a<-.5){
+  if(col.a<-.5){
     float r=length(max(abs(tex-.5)-vec2(.27,.22),vec2(0.)));
     a=.77*(1.-smoothstep(0.,.23+lift*.18,r))*(1.-lift*.76);
   }else if(col.a>4.5){
@@ -133,9 +116,6 @@ class Mesh{
     const len=Math.hypot(nx,ny,nz)||1
     const norm=[nx*(ny<0?-1:1)/len,nz*(ny<0?-1:1)/len]
     this.quad(a,b,c,d,color,shade,glass?9:4,[norm,norm,norm,norm])
-  }
-  panel(x,y,z,w,h,col,kind){
-    this.quad([x,y,z-w*.5],[x,y,z+w*.5],[x,y+h,z+w*.5],[x,y+h,z-w*.5],col,1,kind)
   }
   box(x,y,z,w,h,l,color){
     const a=x-w/2,b=x+w/2,c=z-l/2,d=z+l/2,e=y+h
@@ -378,15 +358,6 @@ function wheels(m,spec,white){
   }
 }
 
-function lightPool(){
-  const m=new Mesh()
-  for(const side of [-1,1]){
-    const z=.025*side,h=.00055
-    m.quad([.056,h,z-.035],[.056,h,z+.035],[.30,h,z+.085],[.30,h,z-.085],0xb8dcff,1,-2)
-    m.quad([-.057,h,z-.024],[-.057,h,z+.024],[-.147,h,z+.042],[-.147,h,z-.042],0xff2f16,1,-3)
-  }
-  return m
-}
 export function body(c,index){
   const m=new Mesh(),paint=parseInt(c.color.slice(1),16), blue=c.model==='wltoys'
   const scale=specs[c.model].length/.168
@@ -417,18 +388,9 @@ export function body(c,index){
       }
     }
     const box=(x,y,z,w,h,l,col)=>m.box(x*.001*scale,y*.001,z*.001*side,w*.001,h*.001,l*.001,col)
-    box(-82.4,18,22,2,11,17,0x151822);box(-83.5,20,22,1,8,16,0x930f20)
-    m.panel(-.0842*scale,.021,.022*side,.015,.006,0xff2838,10)
-    m.panel(-.0843*scale,.019,.020*side,.011,.0024,0xffca9d,11)
-    m.panel(.08325*scale,.018,.024*side,.014,.004,0xe6f6ff,12)
-    box(-82.7,10,26,1,2,9,0xff5647)
-    m.panel(-.068*scale,.054,.009*side,.018,.0022,0xff3430,10)
     box(-81,5,29,5,3,9,trim)
-    box(-79,13,33,6,15,2,trim)
-    box(-76,13,34,2,15,1,0xf33936)
     box(-50,56,7,4,1,2,trim)
     box(-28,57,20,33,1.1,3,trim)
-    box(82,17,24,2,6,15,0xedfcff)
     box(-67,37,22,6,20,3,trim)
     box(-70,54,38,22,9,2,trim)
     box(-70,61,38,18,1,2,paint)
@@ -496,7 +458,7 @@ export function createRenderer(canvas){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
   makeAtlas(gl)
-  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] lamps signalState lift'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
+  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] signalState lift'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
   const attrs=['p','tint','uv'].map(s=>gl.getAttribLocation(program,s))
   attrs.forEach(i=>gl.enableVertexAttribArray(i))
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL)
@@ -511,11 +473,6 @@ export function createRenderer(canvas){
   let radio=[],people=[]
   const pilotMeshes=[]
   const spin=new Float32Array(16),stroke=new Float32Array(4)
-  const ledPool=bake(lightPool(),true)
-  function lights(car){
-    const active=car.empty||car.inPit||car.shell?0:1
-    gl.uniform4f(u.lamps,car.braking||0,car.reverse?1:0,active,0)
-  }
   function poseWheels(car){
     for(let i=0;i<4;i++){
       const w=car.wheels[i]
@@ -663,9 +620,6 @@ export function createRenderer(canvas){
       if(car.shell){
         gl.uniform1f(u.lift,min(1,car.shell.y*6))
         draw(shade,car.shell.x,.0014,car.shell.z,car.shell.yaw)
-      }else if(!low&&!car.offTrack&&!car.flipped&&car.y<.01&&!car.inPit){
-        lights(car)
-        draw(ledPool,car.x,0,car.z,car.yaw)
       }
     }
     if(ghost){
@@ -677,7 +631,6 @@ export function createRenderer(canvas){
     if(cam>=2&&(cam!==4||showLine))draw(marker,c.x,.004,c.z,c.yaw)
     for(let i=0;i<race.cars.length;i++){
       const b=race.cars[i]
-      lights(b)
       if(i!==index||cam!==1){
         poseWheels(b)
         draw(models[i].chassis,b.x,b.y+b.heave,b.z,b.yaw,b.pitch,b.roll,b.shell?.015:.029)

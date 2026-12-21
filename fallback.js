@@ -194,19 +194,6 @@ export function createFallback(canvas) {
       g.fillRect(x,z,w,h)
     }
     rect(c.y>.02?'#11161f66':'#11161fcc',-82,-35,168,84)
-    if (c.wheels && !c.empty && !c.flipped && !c.shell && !c.y) {
-      for(const side of [-1,1]){
-        const glow=g.createLinearGradient(78,0,190,0)
-        glow.addColorStop(0,'#e0f6ff44')
-        glow.addColorStop(1,'#e0f6ff00')
-        g.fillStyle=glow
-        g.beginPath()
-        g.moveTo(74,side*19);g.lineTo(74,side*29)
-        g.lineTo(190,side*62);g.lineTo(190,side*5);g.fill()
-        if (c.braking>.1 || c.reverse)
-          rect(c.reverse?'#e9f7ff7f':'#ff473675',-107,side*24-9,30,18)
-      }
-    }
     g.scale(1+c.y, (1+c.y)*Math.max(.32,Math.abs(Math.cos(c.roll))))
     if(c.wheels)for(const [i,w] of c.wheels.entries()){
       g.save()
@@ -236,11 +223,7 @@ export function createFallback(canvas) {
     rect(dark,7,-33,32,66)
     rect('#455874',30,-27,5,54)
     rect(dark,-79,-39,9,78)
-    for (const k of [-1,1]) {
-      rect(dark,-37,k*30-4,50,8)
-      rect('#fff',71,k*21-8,9,16)
-      rect(c.reverse?'#efffff':c.braking>.1?'#ff4845':'#a42236',-74,k*27-8,10,16)
-    }
+    for (const k of [-1,1]) rect(dark,-37,k*30-4,50,8)
     if (c.shell) {
       rect('#19212c',-72,-34,144,68)
       rect('#9aa2ae',-30,-25,40,18)
