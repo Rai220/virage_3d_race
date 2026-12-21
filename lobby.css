@@ -94,3 +94,7 @@
   .rank-scroll td { padding: 5px 4px; height: 31px }
   .rank-scroll { max-height: 95px }
 }
+
+.vl-settings { display: grid; gap: 15px; min-width: 0 }
+.vr-lobby .vl-class { font-size: 1.08rem }
+.vr-lobby .vl-tune { font-size: .86rem; min-height: 36px }

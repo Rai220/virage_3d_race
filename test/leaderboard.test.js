@@ -10,7 +10,7 @@ import {getTrack} from '../tracks.js'
 import {createRace, stepRace} from '../sim.js'
 
 const oval = {track:'oval', scale:1, model:'ldrc'}
-const guest = {...oval, model:'wltoys'}
+const wltoys = {...oval, model:'wltoys'}
 const START = Date.parse('2026-12-20T20:00:00Z')
 const HOST_KEY = '1234567890abcdef'.repeat(2)
 const GUEST_KEY = 'fedcba0987654321'.repeat(2)
@@ -27,9 +27,9 @@ function createRoom() {
   return {host, guests:new Map([['p1', friend]])}
 }
 
-function launch(options = {}) {
+function launch(options = {}, model = 'ldrc') {
   return {t:'start', track:'oval', scale:1, laps:1, ids:['host','p1'], configs:[
-    {name:'Тигр', model:'ldrc', ai:0}, {name:'Искра', model:'wltoys', ai:0}
+    {name:'Тигр', model, ai:0}, {name:'Искра', model, ai:0}
   ], ...options}
 }
 
@@ -71,33 +71,61 @@ function play(board, clock, {room=createRoom(), host=[7], friend=[6], start=laun
   board.observe(room, room.host, {t:'end'})
 }
 
+test('Records · mixed or switched classes invalidate the entire heat, even if confirmed', async () => {
+  const clock = {ms:START}
+  const board = createLeaderboard({now:()=>clock.ms})
+  for (const model of ['ldrc','wltoys']) {
+    const start = launch({},model)
+    start.configs[1].model = model === 'ldrc' ? 'wltoys' : 'ldrc'
+    play(board, clock, {start})
+    const room = {...createRoom(), model}
+    play(board, clock, {room, start:launch({},start.configs[1].model)})
+  }
+  for (const category of [oval,wltoys]) {
+    assert.deepEqual(await board.read(category), {...category,all:[],week:[],month:[]})
+  }
+})
+
+test('Records · same pilots can race in separate classes with individual tuning', async () => {
+  const clock = {ms:START}
+  const board = createLeaderboard({now:()=>clock.ms})
+  play(board, clock)
+  assert.deepEqual((await board.read(wltoys)).all, [])
+  const start = launch({},'wltoys')
+  Object.assign(start.configs[0], {topKmh:15, drive:'fwd', esp:.5})
+  Object.assign(start.configs[1], {topKmh:25, drive:'awd', esp:0})
+  play(board, clock, {start, host:[5], friend:[5.5]})
+  for (const period of ['all','week','month']) {
+    assert.deepEqual((await board.read(oval))[period].map(r=>[r.name,r.ms]), [['Искра',6000],['Тигр',7000]])
+    assert.deepEqual((await board.read(wltoys))[period].map(r=>[r.name,r.ms]), [['Тигр',5000],['Искра',5500]])
+  }
+})
+
 test('Records · one fastest lap per private pilot key per course, scale, model and calendar', async () => {
   const clock = {ms:START}
   const board = createLeaderboard({now:()=>clock.ms})
   play(board, clock)
-  const first = [{name:'Тигр', ms:7000, at:START+7000}]
+  const first = [{name:'Искра', ms:6000, at:START+6000},{name:'Тигр', ms:7000, at:START+7000}]
   assert.deepEqual(await board.read(oval), {...oval, all:first, month:first, week:first})
-  assert.deepEqual((await board.read(guest)).all, [{name:'Искра', ms:6000, at:START+6000}])
   clock.ms = Date.parse('2026-12-20T20:59:55Z') // New Monday in Moscow during the lap.
   play(board, clock, {host:[8]})
   const monday = await board.read(oval)
-  assert.deepEqual(monday.week.map(r=>r.ms), [8000])
+  assert.deepEqual(monday.week.map(r=>r.ms), [6000,8000])
   assert.deepEqual(monday.month, first)
   play(board, clock, {host:[6.2552, 6.1014], friend:[7,8]})
   const best = await board.read(oval)
-  assert.deepEqual(best.all.map(r=>r.ms), [6101])
+  assert.deepEqual(best.all.map(r=>r.ms), [6000,6101])
   assert.deepEqual(best.month, best.all)
-  assert.deepEqual(best.week, best.all)
+  assert.deepEqual(best.week.map(r=>r.ms), [6000,6101])
   clock.ms = Date.parse('2026-12-31T20:59:52Z')
   play(board, clock, {host:[9], friend:[6]})
   const january = await board.read(oval)
   assert.deepEqual(january.month.map(r=>r.ms), [9000])
-  assert.deepEqual((await board.read(guest)).month, [])
-  assert.deepEqual((await board.read(guest)).week.map(r=>r.ms), [6000])
+  assert.deepEqual(january.week.map(r=>r.ms), [6000,9000])
   assert.deepEqual(january.all, best.all)
   play(board, clock, {start:launch({track:'virage', scale:1.25})})
   assert.deepEqual((await board.read({...oval, track:'virage'})).all, [])
-  assert.equal((await board.read({...oval, track:'virage', scale:1.25})).all.length, 1)
+  assert.equal((await board.read({...oval, track:'virage', scale:1.25})).all.length, 2)
   for (const q of [{scale:1.25}, {track:'virage',scale:1.001}, {model:'turbo'}, {track:'__proto__'}]) {
     assert.equal(await board.read({...oval, ...q}), null)
   }
@@ -111,13 +139,13 @@ test('Records · stable ties, top ten and no private keys in results', async () 
     room.host.pilotKey = i.toString(16).repeat(32)
     const start = launch()
     start.configs[0].name = 'Ракета ' + i
-    play(board, clock, {room, start, host:[i === 12 ? 7 : 8-i/10]})
+    play(board, clock, {room, start, host:[i === 12 ? 7 : 8-i/10], friend:[9]})
   }
   const top = await board.read(oval)
   assert.equal(top.all.length, 10)
   assert.deepEqual(top.all.slice(0,3).map(r=>r.name), ['Ракета 11', 'Ракета 10', 'Ракета 12'])
   assert.deepEqual(Object.keys(top.all[0]).sort(), ['at', 'ms', 'name'])
-  assert.equal((await board.read(guest)).all.length, 1)
+  assert.deepEqual((await board.read(wltoys)).all, [])
 })
 
 test('Records · invalid, forged, solo, disconnected and bot results do not enter the table', async () => {
@@ -141,12 +169,12 @@ test('Records · invalid, forged, solo, disconnected and bot results do not ente
     play(board, clock, {start})
   }
   assert.deepEqual((await board.read(oval)).all, [])
-  assert.deepEqual((await board.read(guest)).all, [])
-  play(board, clock, {config:{name:'Другой', model:'wltoys'}})
-  assert.deepEqual((await board.read(guest)).all, [])
+  assert.deepEqual((await board.read(wltoys)).all, [])
+  play(board, clock, {config:{name:'Другой', model:'ldrc'}})
+  play(board, clock, {config:{name:'Искра', model:'wltoys'}})
   play(board, clock, {gas:0})
-  assert.deepEqual((await board.read(guest)).all, [])
-  assert.equal((await board.read(oval)).all.length, 1)
+  assert.deepEqual((await board.read(oval)).all.map(r=>r.name), ['Тигр'])
+  assert.deepEqual((await board.read(wltoys)).all, [])
 })
 
 test('Records · pit stop, marshal, rollover or off-track only invalidates its own lap', async () => {
@@ -161,16 +189,15 @@ test('Records · pit stop, marshal, rollover or off-track only invalidates its o
         if (issue === 'pit') car[7]=true
       }
     }})
-    assert.deepEqual((await board.read(oval)).all.map(r=>r.ms), [8000], issue)
-    assert.deepEqual((await board.read(guest)).all.map(r=>r.ms), [7000], issue)
+    assert.deepEqual((await board.read(oval)).all.map(r=>[r.name,r.ms]), [['Искра',7000],['Тигр',8000]], issue)
   }
 })
 
-test('Records · full 120 Hz simulated race, mixed models and low snapshot rate', async () => {
+for (const model of ['ldrc','wltoys']) test('Records · full 120 Hz ' + model + ' race and low snapshot rate', async () => {
   let now = START
   const board = createLeaderboard({now:()=>now})
   const room = createRoom()
-  const start = launch({laps:2})
+  const start = launch({laps:2},model)
   const pilot = room.guests.get('p1')
   board.observe(room, pilot, {t:'config',car:start.configs[1]})
   board.observe(room, room.host, start)
@@ -193,7 +220,8 @@ test('Records · full 120 Hz simulated race, mixed models and low snapshot rate'
     assert.equal(car.finished, true)
     assert.equal(car.resets, 0)
     const rows = await board.read({...oval,model:car.config.model})
-    assert.deepEqual(rows.all.map(r=>r.ms), [Math.round(Math.min(...car.laps)*1000)])
+    assert.equal(rows.all.length, 2)
+    assert.equal(rows.all.find(r=>r.name===car.config.name)?.ms, Math.round(Math.min(...car.laps)*1000))
   }
 })
 
@@ -228,7 +256,7 @@ test('Records · cold restore, bounded storage, retries, concurrent writers and 
   try { await assert.rejects(cold.flush(), /ENOENT/) }
   finally { await rename(dir+'-away', dir) }
   await cold.flush()
-  assert.deepEqual((await (await open()).read(oval)).all.map(r=>r.ms), [6000])
+  assert.deepEqual((await (await open()).read(oval)).all.map(r=>r.ms), [6000,6000])
   const latest = (await readdir(dir)).sort().at(-1)
   await writeFile(join(dir, latest), 'truncated')
   await assert.rejects(open(), /Damaged/)
@@ -248,7 +276,7 @@ test('Records · simultaneous finishes and reads during a pending write retain b
   start.configs[0].name = 'Комета'
   play(board, clock, {room, start, host:[6.5]})
   const [, read] = await Promise.all([pending, board.read(oval)])
-  assert.deepEqual(read.all.map(r=>r.name), ['Комета','Тигр'])
+  assert.deepEqual(read.all.map(r=>r.name), ['Искра','Комета','Тигр'])
   const restored = createLeaderboard({dir, now:()=>clock.ms})
   assert.deepEqual(await restored.read(oval), read)
 })
@@ -331,6 +359,7 @@ test('Records · online relay announces real race data via public GET and restor
     }))
     pilot.send({t:'config', car:start.configs[1]})
     await configured
+    host.send({t:'roster',pilots:start.ids.map((id,i)=>({id,car:start.configs[i]}))})
     host.send(start)
     const track = getTrack('oval')
     const started = Date.now()
@@ -345,8 +374,9 @@ test('Records · online relay announces real race data via public GET and restor
     host.send({t:'end'})
     await finished
     const results = await service.read(oval)
-    assert.deepEqual(results.all.map(r=>r.ms), [4100])
-    assert.deepEqual((await service.read(guest)).month.map(r=>r.ms), [3700])
+    assert.deepEqual(results.all.map(r=>r.ms), [3700,4100])
+    assert.deepEqual(results.month, results.all)
+    assert.deepEqual((await service.read(wltoys)).month, [])
     const sockets = [host.ws, pilot.ws]
     await Promise.all(sockets.map(async ws => {
       const done = once(ws, 'close')

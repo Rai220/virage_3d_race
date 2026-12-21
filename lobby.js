@@ -1,3 +1,4 @@
+import {sameClass} from './raceclass.js'
 import {ratedSpeed} from './battery.js'
 import {createNet, defaultRelay} from './net.js'
 
@@ -11,6 +12,8 @@ const modes = {
   rtc: 'Напрямую'
 }
 const HOST = 'host'
+const modelName = model => model === 'wltoys' ? 'WLtoys' : 'LDRC'
+const classError = 'В комнате должны быть машины одной модели. Обновите игру и войдите снова.'
 const gameTypes = new Set(['start', 'state', 'input', 'end'])
 const cleanName = value => typeof value === 'string'
   ? value.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16) : ''
@@ -32,7 +35,50 @@ function configFor(c) {
 
 export function createLobby(events) {
   let panel, me, description, homeRoute, mode, pilot, url, locked = false, generation = 0
-  const roster = new Map(), away = new Set()
+  const roster = new Map(), away = new Set(), tuning = new Set(), incompatible = new Set()
+  let roomModel, roomTrack, homeTrack, garageModel, editor
+  function stopEditing(){
+    editor?.remove()
+    editor = null
+    if(panel) panel.hidden = false
+  }
+  function resetRoom(){
+    stopEditing()
+    roster.clear()
+    away.clear()
+    tuning.clear()
+    incompatible.clear()
+    roomModel = roomTrack = null
+    if(garageModel) me = configFor({...events.profile(garageModel,homeTrack), model:garageModel, name:pilot})
+  }
+  function personalCar(){
+    return configFor({...events.profile(roomModel,roomTrack), model:roomModel, name:pilot})
+  }
+  function announce(){
+    if(net.id === HOST){
+      roster.set(HOST,me)
+      refresh()
+    }else net.send({t:'config',car:me,tuning:!!editor})
+  }
+  function finishTuning(){
+    if(!editor)return false
+    stopEditing()
+    me = personalCar()
+    tuning.delete(net.id)
+    announce()
+    find('.vl-tune')?.focus()
+    return true
+  }
+  function tune(){
+    if(!roomModel || locked || editor || net.reconnecting)return
+    editor = document.createElement('div')
+    editor.className = 'vl-settings'
+    panel.after(editor)
+    panel.hidden = true
+    tuning.add(net.id)
+    announce()
+    events.onTune(roomModel,roomTrack,editor,finishTuning)
+  }
   let joining = invitation() || ''
   function link(peer, connected) {
     if (locked && roster.has(peer) && peer !== HOST && connected === away.has(peer)) {
@@ -68,7 +114,8 @@ export function createLobby(events) {
     onPeerLink: link,
     onJoin(id) {
       if (id === HOST) {
-        net.send({t: 'config', car: me})
+        // The first roster supplies the class and circuit. Never send the
+        // unrelated car currently selected in the guest's garage.
         room()
       } else {
         info()
@@ -78,6 +125,8 @@ export function createLobby(events) {
     onLeave(id) {
       away.delete(id)
       roster.delete(id)
+      tuning.delete(id)
+      incompatible.delete(id)
       if (locked) events.onLeave?.(id)
       else refresh()
     },
@@ -86,27 +135,52 @@ export function createLobby(events) {
       if (gameTypes.has(data.t)) {
         if (id === HOST ? data.t === 'input' : data.t !== 'input') return
         if (data.t === 'start') {
-          if (!Array.isArray(data.configs) || data.configs.length > 6 ||
-              !data.configs.every(c => c && typeof c === 'object' && !Array.isArray(c))) return
+          if (!roomModel || !sameClass(data.configs) || data.configs[0].model !== roomModel) {
+            if (!locked) info(classError,true)
+            return
+          }
           data = {...data, configs:data.configs.map(configFor)}
         }
         events.onMessage?.(id, data)
       } else if (!locked && data.t === 'config' && net.id === HOST) {
-        roster.set(id, configFor(data.car))
+        if(data.car?.model !== roomModel){
+          roster.delete(id)
+          incompatible.add(id)
+        }else{
+          incompatible.delete(id)
+          if(data.tuning) tuning.add(id)
+          else tuning.delete(id)
+          roster.set(id, configFor(data.car))
+        }
         refresh()
       } else if (!locked && id === HOST && data.t === 'roster' && Array.isArray(data.pilots)) {
+        const members = data.pilots
+        if(members[0]?.id !== HOST || members.length > 6 || !sameClass(members.map(p=>p?.car)) ||
+           (roomModel && members[0].car.model !== roomModel)){
+          info(classError,true)
+          return
+        }
+        const first = !roomModel
+        if(first){
+          roomModel = members[0].car.model
+          roomTrack = typeof data.track === 'string' ? data.track : homeTrack
+          me = personalCar()
+        }
         roster.clear()
-        for (const entry of data.pilots.slice(0, 6)) {
-          if (entry && typeof entry.id === 'string') roster.set(entry.id, configFor(entry.car))
+        tuning.clear()
+        for (const entry of members) {
+          if(typeof entry.id !== 'string') continue
+          roster.set(entry.id, configFor(entry.car))
+          if(entry.tuning)tuning.add(entry.id)
         }
         description = typeof data.route === 'string' ? data.route.slice(0,150) : ''
+        if(first)announce()
         refresh()
       }
     },
     onClose(reason) {
       generation++
-      roster.clear()
-      away.clear()
+      resetRoom()
       const racing = locked
       locked = false
       if (racing) events.onDisconnect?.(reason)
@@ -149,7 +223,7 @@ export function createLobby(events) {
       <label>Имя пилота<input class="vl-name" maxlength="16" autocomplete="off"></label>
       <button type="button" class="vl-garage" hidden></button>
       <div class="vl-server"></div>
-      <button type="button" class="primary vl-create">Создать комнату</button>
+      <button type="button" class="primary vl-create">Создать комнату · ${modelName(garageModel)}</button>
       <div class="vl-divider">или</div>
       <div class="vl-enter"></div>
       <div class="vl-info" role="status"></div>`
@@ -184,6 +258,7 @@ export function createLobby(events) {
     } else {
       tip.textContent = 'Для одной сети Wi-Fi без сервера. Ведущий создаёт комнату и передаёт каждому пилоту отдельное приглашение.'
     }
+    tip.textContent += ' При входе игра выберет модель ведущего с вашими настройками.'
     const direct = mode === 'rtc'
     find('.vl-enter').innerHTML = direct
       ? `<label>Приглашение ведущего<textarea rows="2" maxlength="32768" spellcheck="false" placeholder="Вставьте приглашение"></textarea></label>
@@ -202,7 +277,7 @@ export function createLobby(events) {
       if (mode === 'online' && joining) {
         entry.value = joining
         const garage = find('.vl-garage')
-        garage.textContent = (me.model === 'wltoys' ? 'WLtoys' : 'LDRC') + ' · Выбрать машину'
+        garage.textContent = 'В гараж'
         garage.hidden = false
         garage.onclick = () => {
           if (cleanName(name.value)) events.onName?.(cleanName(name.value))
@@ -232,7 +307,10 @@ export function createLobby(events) {
           if (hosting) {
             await net.host(mode, address, pilot)
             if (!live()) return
-            roster.set(HOST, me)
+            roomModel = garageModel
+            roomTrack = homeTrack
+            me = personalCar()
+            roster.set(HOST,me)
             room()
           } else {
             const result = await net.join(mode, entry.value.trim(), address, pilot)
@@ -251,8 +329,7 @@ export function createLobby(events) {
     generation++
     net.close()
     locked = false
-    roster.clear()
-    away.clear()
+    resetRoom()
     setup()
   }
 
@@ -301,6 +378,7 @@ export function createLobby(events) {
   function room() {
     const hosting = net.id === HOST
     panel.innerHTML = `
+      <div class="vl-line"><strong class="vl-class gold"></strong><button class="vl-tune" type="button" hidden>Настроить машину</button></div>
       <div class="vl-route"></div>
       <div class="vl-share"></div>
       <div class="vl-line"><strong>Пилоты</strong><span class="vl-count"></span></div>
@@ -309,6 +387,7 @@ export function createLobby(events) {
       <div class="vl-row"><button type="button" class="vl-exit">Выйти</button>
         ${hosting ? '<button type="button" class="primary vl-launch">На старт</button>' : ''}</div>
       <div class="vl-info" role="status"></div>`
+    find('.vl-tune').onclick = tune
     if (mode !== 'rtc') {
       find('.vl-share').innerHTML = `<div class="vl-line"><span>Код комнаты</span>
         <input class="vl-code" readonly aria-label="Код комнаты">
@@ -338,21 +417,30 @@ export function createLobby(events) {
     if (hosting) {
       find('.vl-launch').onclick = () => {
         const ids = [...roster.keys()]
-        if (locked || away.size || ids.length < 2 || ids.length !== net.peers.length + 1) return
+        if (!canStart()) return
         events.onLaunch(ids, ids.map(id => ({...roster.get(id)})))
       }
     }
     refresh()
   }
 
+  function canStart(){
+    return !locked && !away.size && !tuning.size && !incompatible.size && roster.size >= 2 &&
+      roster.size === net.peers.length + 1 && roster.get(HOST)?.model === roomModel &&
+      sameClass([...roster.values()])
+  }
+
   function refresh() {
     if (locked) return
     const hosting = net.id === HOST
-    if (hosting) {
-      net.send({t: 'roster', route: description, pilots: Array.from(roster, ([id, car]) => ({id, car}))})
+    if (hosting && roster.has(HOST)) {
+      net.send({t: 'roster', route: description, track:roomTrack,
+        pilots: Array.from(roster, ([id, car]) => ({id, car, tuning:tuning.has(id)}))})
     }
     const list = find('.vl-list')
     if (!list) return
+    find('.vl-class').textContent = roomModel ? 'Класс · ' + modelName(roomModel) : 'Подбираем машину…'
+    find('.vl-tune').hidden = !roomModel
     find('.vl-route').textContent = description
     find('.vl-count').textContent = roster.size + ' / 6'
     list.replaceChildren()
@@ -362,28 +450,34 @@ export function createLobby(events) {
       const model = document.createElement('span')
       title.textContent = car.name + (id === net.id ? ' · вы' : id === HOST ? ' · ведущий' : '')
       if (id === net.id) title.className = 'vl-self'
-      model.textContent = (car.model === 'wltoys' ? 'WLtoys' : 'LDRC') + ' · ' + car.drive.toUpperCase()
+      model.textContent = car.drive.toUpperCase() + ' · ' + Number((car.topKmh*car.power).toFixed(1)).toLocaleString('ru-RU') + ' км/ч'
+      if (tuning.has(id)) { model.textContent = 'Настраивает машину…'; model.className = 'waiting' }
       if (away.has(id)) { model.textContent = 'Нет связи…'; model.className = 'waiting' }
       item.append(title, model)
       list.append(item)
     }
-    find('.vl-wait').textContent = !hosting ? 'Ведущий запустит заезд.' : roster.size < 2
+    find('.vl-wait').textContent = incompatible.size ? 'У пилота другой класс. Попросите его обновить игру и войти снова.' :
+      tuning.size ? 'Ждём завершения настройки.' :
+      !hosting ? (roomModel && garageModel !== roomModel ? 'Выбрана ваша ' + modelName(roomModel) + ' для этого класса.' : 'Ведущий запустит заезд.') : roster.size < 2
       ? (mode === 'rtc' ? 'Пригласите второго пилота.' : 'Передайте код другому пилоту.') : ''
     if (hosting) {
-      find('.vl-launch').disabled = !!away.size || roster.size < 2 || roster.size !== net.peers.length + 1
+      find('.vl-launch').disabled = !canStart()
       if (mode === 'rtc') find('.vl-share').hidden = net.peers.length >= 5
     }
   }
 
   return {
     net,
-    open(div, myConfig, route) {
+    finishTuning,
+    open(div, myConfig, route, track) {
       panel = document.createElement('div')
       panel.className = 'vr-lobby'
       div.replaceChildren(panel)
-      me = configFor(myConfig)
       homeRoute = route
+      homeTrack = track
+      garageModel = myConfig.model
       if (!net.id) pilot = (myConfig.name || '').trim().slice(0,16)
+      me = roomModel ? personalCar() : configFor(myConfig)
       me.name = pilot
       mode ||= onlineSocket ? 'online' : location.protocol !== 'http:' ? 'rtc' : 'ws'
       if (!net.id || net.id === HOST) description = route
@@ -391,13 +485,15 @@ export function createLobby(events) {
         roster.set(HOST, me)
         room()
       } else if (net.id) {
-        net.send({t: 'config', car: me})
+        announce()
         room()
       } else setup()
     },
     lock() {
       generation++
       locked = true
+      stopEditing()
+      tuning.clear()
       net.setLocked(true)
     },
     unlock() {
@@ -409,8 +505,7 @@ export function createLobby(events) {
       generation++
       locked = false
       net.close()
-      roster.clear()
-      away.clear()
+      resetRoom()
       panel?.remove()
       panel = undefined
     }

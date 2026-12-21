@@ -6,6 +6,7 @@ import {open, readFile, readdir, unlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tracks} from './tracks.js'
 import {validPilot} from './pilotname.js'
+import {sameClass} from './raceclass.js'
 
 const LIMIT = 10
 const digest = data => createHash('sha256').update(data).digest('hex')
@@ -136,7 +137,8 @@ function start(room, data, configs, at) {
   if (!Array.isArray(ids) || !Array.isArray(data.configs) || ids.length !== data.configs.length ||
       ids[0] !== 'host' || ids.length < 2 || ids.length > 6 || new Set(ids).size !== ids.length ||
       !ids.slice(1).every(id => room.guests.has(id)) || !course(track, scale) ||
-      !Number.isInteger(laps) || laps < 1 || laps > 30) return null
+      !Number.isInteger(laps) || laps < 1 || laps > 30 || !sameClass(data.configs) ||
+      (room.model && room.model !== data.configs[0].model)) return null
   const lanes = ids.map((id, i) => {
     const client = i ? room.guests.get(id) : room.host
     const car = data.configs[i]

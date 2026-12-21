@@ -34,6 +34,7 @@
 <link rel="modulepreload" href="net.js">
 <link rel="modulepreload" href="motion.js">
 <link rel="modulepreload" href="pilotname.js">
+<link rel="modulepreload" href="raceclass.js">
 <link rel="modulepreload" href="online.js">
 <link rel="modulepreload" href="lobby.js">
 </head>
@@ -129,6 +130,15 @@
     <div id="linkState" hidden role="status"></div><div id="message"></div><div id="count"></div>
     <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div><div id="motorHeat"><span>Мотор</span><strong id="motorTemp"></strong></div></div>
     <div id="speed"><div><span id="kmh"></span> км/ч</div><div id="damage"></div></div>
+    <div id="spectator" hidden>
+      <button id="watchPrev" aria-label="Предыдущий пилот" title="Предыдущий пилот (←)"><i data-icon="left"></i></button>
+      <div class="watchLabel" aria-live="polite">
+        <span id="watchPlace"></span>
+        <strong id="watchName"></strong>
+      </div>
+      <button id="watchNext" aria-label="Следующий пилот" title="Следующий пилот (→)"><i data-icon="right"></i></button>
+      <button id="watchResults">Итоги</button>
+    </div>
     <div id="telemetry"><div><span id="steering"></span></div><div><span id="pedal"></span></div></div>
     <div id="fpsReadout"></div>
     <div id="touch" hidden><div id="turnPad" class="touchPad"><i data-icon="left"></i><span></span><i data-icon="right"></i></div><div id="gasPad" class="touchPad">ГАЗ<span></span>НАЗАД</div></div>

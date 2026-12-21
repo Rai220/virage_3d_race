@@ -65,30 +65,60 @@ def exercise(browser, url, service):
     guest.goto(url + "#room=" + code)
     assert guest.locator(".vl-enter input").input_value() == code
     guest.locator(".vl-garage").click()
-    guest.locator("[data-car=wltoys]").click()
-    guest.locator("#tune").click()
-    guest.locator("[data-drive=fwd]").click()
-    guest.locator("#frontDiff").uncheck()
-    guest.locator("#topKmh").select_option("18")
-    guest.locator("#esp").focus()
-    guest.keyboard.press("ArrowRight")
-    guest.locator("#done").click()
+    race.prepare_guest(guest)
+    garage = guest.evaluate("JSON.parse(localStorage.getItem('virage28.v1settings'))")
     guest.locator("#nickname").fill("Дима")
     guest.locator("#start").click()
     assert guest.locator(".vl-name").input_value() == "Дима"
+    assert guest.locator(".vl-enter input").input_value() == code
     guest.locator(".vl-join").click()
     host.wait_for_function("document.querySelectorAll('.vl-list li').length===2")
-    race.launch(host, guest)
-    for p in (host, guest):
-        assert p.evaluate("probe.race.cars[1].config.esp") == 0.05
+    # Tuning in the room should use this pilot's saved WLtoys, not the
+    # previously selected LDRC or the host's standard WLtoys.
+    guest.locator(".vl-tune").click()
+    host.wait_for_function("document.querySelector('.vl-launch').disabled")
+    assert guest.locator("#topKmh").input_value() == "18"
+    assert not guest.locator("#frontDiff").is_checked()
+    guest.locator("#esp").focus()
+    guest.keyboard.press("ArrowRight")
+    guest.locator("#done").click()
+    host.wait_for_function("!document.querySelector('.vl-launch').disabled")
+    race.launch(host, guest, guest_esp=0.05)
     for p in (guest, host):
         p.evaluate("window.old=sock; sock.close()")
         p.wait_for_function(
             "window.old!==sock && sock.readyState===1 && document.querySelector('#linkState').hidden"
         )
         assert p.evaluate("probe.network")
-    for p in (guest, host):
-        p.evaluate("probe.auto=true")
+        assert p.evaluate("probe.race.cars.map(c=>c.config.model)") == ["wltoys"] * 2
+        assert p.evaluate("probe.race.cars.map(c=>c.config.esp)") == [0, 0.05]
+    # Start the slower pilot later so the winner has time to watch the finish.
+    guest.evaluate("probe.auto=true")
+    host.wait_for_function("probe.race.time > 1.6", timeout=15000)
+    host.evaluate("probe.auto=true")
+    guest.locator("#spectator").wait_for(state="visible", timeout=20000)
+    assert not guest.locator("#modal").is_visible()
+    assert "Тренер" in guest.locator("#watchName").inner_text()
+    assert "1" in guest.locator("#watchPlace").inner_text()
+    assert guest.evaluate("probe.race.cars[1].finished && !probe.race.cars[0].finished")
+    before = guest.evaluate(
+        "([probe.race.time, probe.race.cars[0].x, probe.race.cars[0].z])"
+    )
+    guest.wait_for_function(
+        """([t,x,z]) => {
+          const other = probe.race.cars[0]
+          return !other.finished && probe.race.time > t + .25 &&
+                 Math.hypot(other.x-x, other.z-z) > .05
+        }""",
+        arg=before,
+        timeout=5000,
+    )
+    assert guest.locator("#spectator").is_visible()
+    assert not guest.locator("#modal").is_visible()
+    # No click or keypress should be needed to get the final results.
+    guest.locator("#modal #standings").wait_for(state="visible", timeout=15000)
+    assert not guest.locator("#spectator").is_visible()
+    assert guest.evaluate("probe.race.cars.every(c=>c.finished)")
     a, b = race.standings(host), race.standings(guest)
     print("Reconnected, same finish:", a, b, flush=True)
     assert a == b
@@ -98,18 +128,27 @@ def exercise(browser, url, service):
     for p in (host, guest):
         p.locator("#back").click()
         assert "Первый старт" in p.locator("#trackName").inner_text()
+        assert p.locator("#model").inner_text() == "WLtoys"
         p.locator(".rank-refresh").click()
         p.wait_for_function(
-            "document.querySelector('#rankings td') !== null", timeout=7000
+            "document.querySelectorAll('#rankings tbody tr').length === 2", timeout=7000
         )
         for period in ("week", "month", "all"):
             p.locator("[data-period=" + period + "]").click()
-            assert ("Тренер" if p == host else "Дима") in p.locator(
-                "#rankings tbody"
-            ).inner_text()
+            assert p.locator("#rankings tbody td:nth-child(2)").all_text_contents() == [
+                "Дима",
+                "Тренер",
+            ]
         p.reload()
         p.wait_for_selector("#rankings td")
         print(p.locator("#rankings tbody").inner_text(), flush=True)
+        if p == guest:
+            saved = p.evaluate(
+                "JSON.parse(localStorage.getItem('virage28.v1settings'))"
+            )
+            assert saved["ldrc"] == garage["ldrc"]
+            assert saved["clubPower"] == garage["clubPower"]
+            assert saved["wltoys"] == {**garage["wltoys"], "esp": 0.05}
         assert p.locator("#nickname").input_value() == (
             "Тренер" if p == host else "Дима"
         )
@@ -139,10 +178,9 @@ if __name__ == "__main__":
                             service + "/api/records?track=oval&scale=1&model=" + model
                         )
                     )
-                    assert (
-                        result["week"] == result["month"] == result["all"]
-                        and len(result["all"]) == 1
-                    )
-                print("Restart restored both records.")
+                    assert result["week"] == result["month"] == result["all"]
+                    expected = ["Дима", "Тренер"] if model == "wltoys" else []
+                    assert [row["name"] for row in result["all"]] == expected
+                print("Restart restored both WLtoys records and no LDRC records.")
         finally:
             browser.close()

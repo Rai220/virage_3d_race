@@ -6,6 +6,7 @@ import {isIP} from 'node:net'
 import {networkInterfaces} from 'node:os'
 import {extname, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {sameClass} from './raceclass.js'
 
 const HERE = fileURLToPath(import.meta.url)
 const ROOT = await realpath(fileURLToPath(new URL('.', import.meta.url)))
@@ -16,6 +17,23 @@ const TYPES = {
 }
 const MAX = 32768
 const HOST = 'host'
+const CLASS_ERROR = 'Машины должны быть одного класса. Обновите игру на всех устройствах и создайте комнату заново.'
+
+// A room keeps its first advertised class across heats and reconnections.
+// A guest's initial config is just a proposal; the host resolves it in the lobby.
+function matchesRoom(room, data) {
+  let cars
+  if (data.t === 'roster') {
+    if (!Array.isArray(data.pilots) || data.pilots[0]?.id !== HOST || data.pilots.length > 6) return false
+    cars = data.pilots.map(p => p?.car)
+  } else {
+    cars = data.configs
+    if (!Array.isArray(cars) || cars.length < 2) return false
+  }
+  if (!sameClass(cars)) return false
+  room.model ??= cars[0].model
+  return room.model === cars[0].model
+}
 
 async function serve(req, res) {
   try {
@@ -275,6 +293,12 @@ export function createRelay({
       return
     }
     if (msg.t !== 'data') return
+    if (msg.data?.t === 'roster' || msg.data?.t === 'start') {
+      if (!hosting) return
+      // Also check targeted replays. A legacy host starts immediately, so
+      // dropping this packet alone would leave the guests waiting forever.
+      if (!matchesRoom(room, msg.data)) return remove(seat, CLASS_ERROR)
+    }
     if (publicMode) {
       if (!hosting && (bytes > 1024 || !['config', 'input'].includes(msg.data?.t))) return
       if (!hosting && msg.data.t === 'config' && ++client.configs > 6) return remove(seat, slow)

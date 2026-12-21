@@ -1,5 +1,6 @@
 // Wire values are untrusted, even in a private room. Validate the whole frame
 // before advancing the race clock or mutating any cars.
+import {carContact} from './impacts.js'
 import {createRace, stepRace, specs} from './sim.js'
 export const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking motorTemp thermal'.split(' ')
 
@@ -35,7 +36,9 @@ export function validFrame(data,race) {
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
 const angle=a=>Math.atan2(Math.sin(a),Math.cos(a))
-const moving=c=>!c.finished&&!c.repair&&!c.inPit&&!c.offTrack&&!c.flipped&&!c.broken&&!c.empty&&!c.y
+// A disabled car is still a solid obstacle until it leaves the track.
+const solid=c=>!c.finished&&!c.repair&&!c.inPit&&!c.offTrack&&!c.flipped&&!c.y
+const moving=c=>solid(c)&&!c.broken&&!c.empty
 
 // Optional extra state for replaying the guest's steering and throttle. Keep
 // the original snapshot layout intact for older browsers and the scorekeeper.
@@ -128,19 +131,98 @@ function sample(out,c,a,b,part,age){
   out.vx=c.vx;out.vz=c.vz;out.yawRate=c.yawRate
 }
 
+// A late input ACK can disable physics replay while positions still arrive.
+// Don't extrapolate the driver's car through a rail in that interval. Stop
+// at the last clear point and let the next host packet decide the outcome.
+function coastToRail(out,c,track,age){
+  const steps=clamp(Math.ceil(c.speed*age/.03),1,48)
+  const body=specs[c.config.model]
+  let hint=c.s
+  for(let i=1;i<=steps;i++){
+    sample(out,c,null,null,0,age*i/steps)
+    let distance,heading
+    if(track.boundary){
+      const wall=track.boundary(out.x,out.z)
+      if(!wall)continue
+      distance=wall.clearance
+      heading=Math.atan2(-wall.nx,wall.nz)
+    }else{
+      const p=track.nearest(out.x,out.z,hint)
+      hint=p.s
+      distance=track.width/2-Math.abs(p.d)
+      heading=p.yaw
+    }
+    const turn=out.yaw-heading
+    const extent=.01+Math.abs(Math.sin(turn))*(body.length/2-.01)+Math.abs(Math.cos(turn))*(body.width/2-.01)
+    if(distance<extent){
+      sample(out,c,null,null,0,age*(i-1)/steps)
+      out.vx=out.vz=out.yawRate=0
+      break
+    }
+  }
+}
+
 // Advance the last visible pose by the distance travelled during this frame.
 // Ease out only the residual position error, not the driver's motion. A plain
 // low-pass on x/z would make the steering feel late even on a perfect link.
-function reconcile(out,prev,dt,snap){
-  if(!snap&&prev.valid&&Math.hypot(out.x-prev.x,out.z-prev.z)<.34+dt*out.speed){
-    const coast=Math.exp(-dt/.052)
-    out.x+=(prev.x+(prev.vx+out.vx)*dt*.5-out.x)*coast
-    out.z+=(prev.z+(prev.vz+out.vz)*dt*.5-out.z)*coast
+function reconcile(out,prev,dt,snap,close){
+  if(!snap&&prev.valid){
+    const coast=Math.exp(-dt/(close ? .013 : .052))
+    const x=prev.x+(prev.vx+out.vx)*dt*.5,z=prev.z+(prev.vz+out.vz)*dt*.5
+    const dx=out.x-x,dz=out.z-z
+    // Losing an input confirmation must never look like a collision. Cap
+    // ordinary correction speed, but allow a real impulse or reset through.
+    const bound=out.impact>0?1:dt*(.35+.32*out.speed)/Math.max(.0001,Math.hypot(dx,dz))
+    const correction=Math.min(1-coast,bound)
+    out.x=x+dx*correction
+    out.z=z+dz*correction
     out.yaw+=angle(prev.yaw+(prev.rate+out.yawRate)*dt*.5-out.yaw)*coast
   }
   prev.x=out.x;prev.z=out.z;prev.yaw=out.yaw
   prev.vx=out.vx;prev.vz=out.vz;prev.rate=out.yawRate
-  prev.valid=moving(out);prev.resets=out.resets
+  prev.valid=solid(out);prev.resets=out.resets
+}
+
+// Fade out the driver's extra lead before two trajectories meet. Both
+// bumpers then occupy the same point in *race time*, regardless of which
+// pilot is watching. Parallel lanes that cannot touch keep normal prediction.
+function proximity(a,b){
+  if(!solid(a)||!solid(b))return 0
+  const x=b.x-a.x,z=b.z-a.z,u=b.vx-a.vx,v=b.vz-a.vz
+  const t=clamp(-(x*u+z*v)/Math.max(.0001,u*u+v*v),0,.45)
+  const d=Math.hypot(x+u*t,z+v*t)
+  // Once alongside, maintain the shared time even as relative speed
+  // crosses zero or changes sign on rebound.
+  return Math.max(clamp((.37-Math.hypot(x,z))/.15,0,1),
+    clamp((.32-d)/.11,0,1)*clamp((.45-t)/.26,0,1))
+}
+
+// During a short gap in the stream, keep moving bodies from passing
+// through each other. Use the same rounded bumpers as the host, on temporary
+// poses only. This never applies damage or changes actual pilot controls.
+function coastTogether(cars,poses,age){
+  const n=cars.length
+  let maxSpeed=0
+  for(let i=0;i<n;i++){
+    const c=cars[i],p=poses[i]
+    p.x=c.x;p.z=c.z;p.yaw=c.yaw;p.vx=c.vx;p.vz=c.vz;p.yawRate=c.yawRate
+    maxSpeed=Math.max(maxSpeed,c.speed)
+  }
+  const count=clamp(Math.ceil(age*maxSpeed/.025),1,42), dt=age/count
+  for(let step=0;step<count;step++){
+    for(let i=0;i<n;i++){
+      const p=poses[i]
+      if(!solid(p))continue
+      const turn=p.yawRate*dt,co=Math.cos(turn),si=Math.sin(turn)
+      const vx=co*p.vx-si*p.vz,vz=si*p.vx+co*p.vz
+      p.x+=(p.vx+vx)*dt*.5;p.z+=(p.vz+vz)*dt*.5;p.yaw+=turn
+      p.vx=vx;p.vz=vz
+      for(let j=0;j<i;j++){
+        const other=poses[j]
+        if(solid(other))carContact(p,specs[p.config.model],other,specs[other.config.model])
+      }
+    }
+  }
 }
 
 // The host clock advances in 1/120 s steps. Estimate the offset using the
@@ -149,15 +231,16 @@ export function guestMotion(race,player,online){
   const mine=race.cars[player]
   const own=online?predictor(race.track,mine.config):null
   const history=[], prev=race.cars.map(()=>({valid:false}))
+  const projected=race.cars.map(c=>Object.create(c))
   const view=Object.create(race)
   view.cars=race.cars.map(c=>{
     const pose=Object.create(c)
     pose.wheels=c.wheels.map(w=>Object.create(w))
     return pose
   })
-  let offset,inputOffset,lastDraw,latest,pending=false
+  let offset,inputOffset,lastDraw,latest,pending=false,risk=0
   function clear(){
-    history.length=0
+    history.length=risk=0
     latest=offset=inputOffset=lastDraw=undefined
     own?.clear()
     for(const p of prev)p.valid=false
@@ -201,9 +284,23 @@ export function guestMotion(race,player,online){
     if(a&&b)part=(target-a.stamp)/(b.stamp-a.stamp)
     const age=clamp((target-stamp)*.001,0,.14)
     const stale=now-at>180
+    // Approach on a common timeline. Ease back to the normal lead after
+    // overtaking, rather than advancing by a whole round trip in one frame.
+    risk=gap?0:Math.max(0,risk-3*dt)
+    let close=false
+    for(let i=0;i<race.cars.length;i++){
+      for(let j=0;j<i;j++){
+        const distanceRisk=proximity(race.cars[i],race.cars[j])
+        if(distanceRisk>0)close=true
+        if(i===player||j===player)risk=Math.max(risk,distanceRisk)
+      }
+    }
+    const together=close&&age>0&&!stale
+    if(together)coastTogether(race.cars,projected,age)
+    const ownAge=clamp((now+offset+lead-stamp)*.001,0,.18)
     for(let i=0;i<view.cars.length;i++){
       const c=race.cars[i],out=view.cars[i],old=prev[i]
-      const discontinuity=gap||old.resets!==c.resets||data.cd>0||!moving(c)
+      const discontinuity=gap||old.resets!==c.resets||data.cd>0||!solid(c)
       out.steer=c.steer
       for(let j=0;j<4;j++){
         const w=out.wheels[j],source=c.wheels[j]
@@ -211,13 +308,26 @@ export function guestMotion(race,player,online){
         w.angle=source.angle
       }
       if(stale&&old.valid)continue
-      if(!moving(c)||data.cd>0){
+      if(!solid(c)||data.cd>0){
         out.x=c.x;out.z=c.z;out.yaw=c.yaw
         out.vx=c.vx;out.vz=c.vz;out.yawRate=c.yawRate
-      }else if(i!==player||!own?.draw(out,now)){
-        sample(out,c,a&&b?a.data.cars[i]:null,b?.data.cars[i],part,age)
+      }else{
+        if(i===player&&own){
+          // If ACKs stall, project velocity on the SAME clock. Falling back
+          // to the delayed spectator clock used to throw the guest backwards.
+          if(!own.draw(out,now))coastToRail(out,c,race.track,ownAge)
+        }
+        if(i!==player||!own||risk>0){
+          const pose=projected[i]
+          if(!together)sample(pose,c,a&&b?a.data.cars[i]:null,b?.data.cars[i],part,age)
+          const mix=i===player&&own?risk:1
+          out.x+=mix*(pose.x-out.x);out.z+=mix*(pose.z-out.z)
+          out.vx+=mix*(pose.vx-out.vx);out.vz+=mix*(pose.vz-out.vz)
+          out.yaw+=mix*angle(pose.yaw-out.yaw)
+          out.yawRate+=mix*(pose.yawRate-out.yawRate)
+        }
       }
-      reconcile(out,old,dt,discontinuity)
+      reconcile(out,old,dt,discontinuity,risk>.9)
     }
     return view
   }

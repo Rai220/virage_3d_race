@@ -124,7 +124,7 @@ function clubSurface(m,t) {
 export function createFallback(canvas) {
   const g = canvas.getContext('2d', {alpha:false})
   const map = document.createElement('canvas')
-  let yaw, guide, left, top, width, depth
+  let yaw, guide, left, top, width, depth, oldIndex
 
   function bake(t, line) {
     const b = t.bounds, w = t.width
@@ -252,6 +252,8 @@ export function createFallback(canvas) {
   }
 
   function render(race,index,cam,showLine,dt,ghost) {
+    if (oldIndex !== index) yaw = null
+    oldIndex = index
     const c = race.cars[index], w = canvas.width, h = canvas.height
     if (!w || !h) return
     if (guide === null || guide !== showLine) bake(race.track,showLine)

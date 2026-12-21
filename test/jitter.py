@@ -134,6 +134,7 @@ def exercise(browser, url, service, steady=False):
     host.click(".vl-launch")
     for page in (host, guest):
         page.wait_for_function("probe.network && probe.race")
+        assert page.evaluate("probe.race.cars.every(c => c.config.model === 'ldrc')")
         page.evaluate("probe.auto=true")
     guest.wait_for_function("probe.race.time > 5.5", timeout=15000)
     for page in (host, guest):

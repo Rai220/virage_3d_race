@@ -48,6 +48,18 @@ def instrument(route):
     route.fulfill(response=source, body=source.text() + "\n" + PROBE)
 
 
+def prepare_guest(page):
+    """Save a distinct WLtoys profile but enter from the other class."""
+    page.locator('[data-car="wltoys"]').click()
+    page.locator("#tune").click()
+    page.locator('[data-drive="fwd"]').click()
+    page.locator("#frontDiff").uncheck()
+    page.locator("#topKmh").select_option("18")
+    page.locator("#done").click()
+    page.locator('[data-car="ldrc"]').click()
+    assert page.locator("#model").inner_text() == "LDRC"
+
+
 def open_pilot(browser, url, name, guest, errors):
     page = browser.new_page(viewport={"width": 900, "height": 670})
     page.set_default_timeout(8000)
@@ -57,13 +69,9 @@ def open_pilot(browser, url, name, guest, errors):
     page.wait_for_function("!!window.probe")
     page.locator('[data-action="sound"]').click()
     if guest:
-        page.locator('[data-car="wltoys"]').click()
-        page.locator("#tune").click()
-        page.locator('[data-drive="fwd"]').click()
-        page.locator("#frontDiff").uncheck()
-        page.locator("#topKmh").select_option("18")
-        page.locator("#done").click()
+        prepare_guest(page)
     else:
+        page.locator('[data-car="wltoys"]').click()
         page.locator("#track").click()
         page.locator('[data-track="oval"]').click()
         while int(page.locator("#laps").inner_text()) > 1:
@@ -74,7 +82,10 @@ def open_pilot(browser, url, name, guest, errors):
     return page
 
 
-def launch(host, guest):
+def launch(host, guest, guest_esp=0):
+    for page in (host, guest):
+        page.wait_for_function("document.querySelectorAll('.vl-list li').length===2")
+        assert "WLtoys" in page.locator(".vl-class").inner_text()
     host.locator(".vl-launch").click()
     for index, page in enumerate([host, guest]):
         page.wait_for_function("probe.network && probe.race && !document.getElementById('game').hidden")
@@ -84,9 +95,11 @@ def launch(host, guest):
         assert page.evaluate("probe.race.laps") == 1
         cars = page.evaluate("probe.race.cars.map(c=>c.config)")
         assert [c["name"] for c in cars] == ["Тренер", "Дима"], cars
-        assert [c["model"] for c in cars] == ["ldrc", "wltoys"], cars
-        assert cars[1]["drive"] == "fwd" and not cars[1]["frontDiff"]
-        assert [c["topKmh"] for c in cars] == [11, 18], cars
+        assert [c["model"] for c in cars] == ["wltoys", "wltoys"], cars
+        assert [c["drive"] for c in cars] == ["awd", "fwd"], cars
+        assert [c["frontDiff"] for c in cars] == [True, False], cars
+        assert [c["topKmh"] for c in cars] == [16.5, 18], cars
+        assert [c["esp"] for c in cars] == [0, guest_esp], cars
         assert not any(c["ai"] for c in cars)
     assert host.evaluate("probe.ids") == guest.evaluate("probe.ids")
 

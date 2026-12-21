@@ -6,6 +6,7 @@ import {icons,icon} from './icons.js'
 import {SerialLink} from './serial.js'
 import {Controls} from './inputs.js'
 import {createRecords,invitation} from './online.js'
+import {sameClass} from './raceclass.js'
 import {createLobby} from './lobby.js'
 import {unlock,beep,updateSound} from './sound.js'
 import {fields,guestMotion,replayState,validFrame} from './motion.js'
@@ -55,15 +56,15 @@ nickname.onchange=()=>setNickname(nickname.value.trim())
 if(invitation()||location.hash==='#online')opt.mode='net'
 // Keep an independent throttle trim on this circuit. All mechanical settings
 // still belong to the car, including changes made before switching tracks.
-const clubCar=()=>opt.track==='virage'&&opt.model==='ldrc'
+const clubCar=(model=opt.model,track=opt.track)=>track==='virage'&&model==='ldrc'
 const clubLimit=.65
 opt.clubPower??=opt.ldrc.power===1?clubLimit:opt.ldrc.power
-const cfg=()=>clubCar()?{...opt.ldrc,power:opt.clubPower}:opt[opt.model]
-function setConfig(c){
-  if(clubCar()){
+const cfg=(model=opt.model,track=opt.track)=>clubCar(model,track)?{...opt.ldrc,power:opt.clubPower}:opt[model]
+function setConfig(c,track){
+  if(clubCar(c.model,track)){
     opt.clubPower=c.power
     opt.ldrc={...c,power:opt.ldrc.power}
-  }else opt[opt.model]=c
+  }else opt[c.model]=c
   saveSettings()
 }
 const speedLabel=c=>'до '+Number((ratedSpeed(c)*3.6*c.power).toFixed(1)).toLocaleString('ru-RU')+' км/ч'
@@ -78,7 +79,7 @@ function toast(msg){
 }
 const modal=$('modal'), content=$('content')
 let screen='',race=null,paused=false,ended=false,renderer,limited=false
-let player=0,network=false,guest=false,ids=[]
+let player=0,network=false,guest=false,ids=[], watching=-1
 const serial=new SerialLink()
 let stopUsb
 const pad=new Controls({external:()=>serial.pad(),onCamera:camera,onReset:reset,onPit:requestPitStop,onPause:pause})
@@ -98,7 +99,10 @@ function dismiss(){
 }
 function back(){
   if(screen==='results')return toMenu()
-  if(screen==='lobby')lobby.close()
+  if(screen==='lobby'){
+    if(lobby.finishTuning())return
+    lobby.close()
+  }
   if(screen==='pause')return resume()
   if(paused&&race)return pauseMenu()
   dismiss();sync()
@@ -210,34 +214,43 @@ $('track').onclick=()=>{
   }).join(''))
   for(const btn of all('[data-track]'))btn.onclick=()=>{opt.track=btn.dataset.track;back()}
 }
-$('tune').onclick=function tuning(){
-  const c=cfg(), wl=opt.model==='wltoys'
-  dialog('tune',models[opt.model]+' · '+(wl?'K989':'LD2801'),`
-    <p>Масштаб 1:28 · База ${num(specs[opt.model].wheelbase*1000)} мм · <strong class="gold" id="speedLimit">${speedLabel(c)}</strong><br>${wl?'Коллекторный мотор · 2S · 400 мА·ч<br>Независимая подвеска':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
+$('tune').onclick=()=>tuning(opt.model,opt.track)
+function tuning(model,track,panel,done=back){
+  const c={...cfg(model,track),model}, wl=model==='wltoys'
+  const saveCar=car=>setConfig(car,track)
+  const refresh=()=>tuning(model,track,panel,done)
+  const title=models[model]+' · '+(wl?'K989':'LD2801')
+  const html=`
+    <p>Масштаб 1:28 · База ${num(specs[model].wheelbase*1000)} мм · <strong class="gold" id="speedLimit">${speedLabel(c)}</strong><br>${wl?'Коллекторный мотор · 2S · 400 мА·ч<br>Независимая подвеска':'Жёсткое шасси · 1S · 500 мА·ч'}</p>
     <div class="label">Привод</div>
     <div class="seg">${Object.entries(drives).map(([d,t])=>'<button data-drive="'+d+'" class="'+(d===c.drive?'selected':'')+'">'+t+'</button>').join('')}</div>
     <div class="settings">${wl?`<div>${check('frontDiff','Передний дифференциал',c.frontDiff)}${check('rearDiff','Задний дифференциал',c.rearDiff)}</div><p>Дифференциал позволяет колёсам вращаться с разной скоростью в повороте. Выключите для жёсткой связи колёс на оси (спул).</p>`:'<p>У LDRC нет дифференциалов. На ведущей оси оба колеса вращаются с одинаковой скоростью.</p>'}
     <hr>${wl?select('topKmh','Максимальная скорость',{'15':'15 км/ч','16.5':'16,5 км/ч','18':'18 км/ч','25':'25 км/ч'},c.topKmh):''}
     ${slider('power','Лимит газа',20,100,c.power)}
-    <p>${clubCar()?'На «Вираже» 65% дают темп с видео клуба. Для 11 км/ч поставьте 100%. На других трассах лимит сохраняется отдельно.':wl?'Для клуба начните с 16,5 км/ч и 35% газа. Режим 25 км/ч подходит для длинной прямой. На полном газу мотор нагревается и теряет тягу.':'Для первых кругов попробуйте 55%. Помощь с торможением включается в настройках.'}</p>
+    <p>${clubCar(model,track)?'На «Вираже» 65% дают темп с видео клуба. Для 11 км/ч поставьте 100%. На других трассах лимит сохраняется отдельно.':wl?'Для клуба начните с 16,5 км/ч и 35% газа. Режим 25 км/ч подходит для длинной прямой. На полном газу мотор нагревается и теряет тягу.':'Для первых кругов попробуйте 55%. Помощь с торможением включается в настройках.'}</p>
     ${wl?slider('esp','Гироскоп ESP',0,100,c.esp)+'<p>Подруливает при заносе. В штатной настройке выключен. Для начала попробуйте 35%.</p>':''}
     ${slider('charge','Заряд на старте',15,100,c.charge)}
     <details><summary>Тонкая настройка</summary><div class="settings">${slider('grip','Сцепление шин',60,140,c.grip)}${slider('motor','Мощность мотора',60,140,c.motor)}</div></details></div>
-    <div class="presets"><button id="stock">Клубные</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`)
-  for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;setConfig(c);tuning()}
+    <div class="presets"><button id="stock">Клубные</button><button id="sport">Спортивные</button></div><button id="done" class="primary">Готово</button>`
+  if(panel){
+    panel.innerHTML='<h3 class="gold">'+title+'</h3>'+html
+    modal.scrollTop=0
+  }else dialog('tune',title,html)
+  for(const b of all('[data-drive]'))b.onclick=()=>{c.drive=b.dataset.drive;saveCar(c);refresh()}
   if(wl){$('frontDiff').disabled=c.drive==='rwd';$('rearDiff').disabled=c.drive==='fwd'}
   bind('power motor grip charge'+(wl?' frontDiff rearDiff topKmh esp':''),c,()=>{
     $('speedLimit').textContent=speedLabel(c)
-    setConfig(c)
+    saveCar(c)
   })
   $('sport').onclick=()=>{
-    setConfig({...stock(opt.model),topKmh:wl?18:specs.ldrc.maxSpeed*3.6,motor:wl?1:1.1,grip:1.35})
-    tuning()
-    content.querySelector('details').open=true
+    saveCar({...stock(model),topKmh:wl?18:specs.ldrc.maxSpeed*3.6,motor:wl?1:1.1,grip:1.35})
+    refresh()
+    const editor=panel||content
+    editor.querySelector('details').open=true
     $('sport').scrollIntoView({block:'nearest'})
   }
-  $('stock').onclick=()=>{setConfig({...stock(opt.model),power:clubCar()?clubLimit:1});tuning()}
-  $('done').onclick=back
+  $('stock').onclick=()=>{saveCar({...stock(model),power:clubCar(model,track)?clubLimit:1});refresh()}
+  $('done').onclick=done
 }
 function settings(){
   dialog('settings','Настройки',`
@@ -331,7 +344,7 @@ setInterval(devices,1300)
 const down=new Set(),analog={steer:0,throttle:0}
 let keyWheel=0,keyGas=0,requestReset=false,requestPit=false,usedHelp=false
 const move=(v,to,d)=>v+value(to-v,-d,d)
-const driving=()=>race&&!ended&&!paused&&!modal.open
+const driving=()=>race&&watching<0&&!ended&&!paused&&!modal.open
 function clear(){
   down.clear();keyWheel=keyGas=analog.steer=analog.throttle=0;requestReset=false
   requestPit=false
@@ -347,7 +360,7 @@ function requestPitStop(){
 }
 function reset(){if(driving())requestReset=true}
 function camera(){
-  if(!driving())return
+  if(!driving()&&watching<0)return
   opt.cam=limited?(opt.cam===0?3:0):(opt.cam+1)%cameras.length
   saveSettings();toast(cameras[opt.cam])
 }
@@ -386,6 +399,14 @@ window.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||document.querySelector('dialog[open]'))return
   if(!race){
     if(e.code==='Enter'&&document.activeElement===document.body&&!e.repeat)$('start').click()
+    return
+  }
+  if(watching>=0){
+    if(keys.includes(e.code))e.preventDefault()
+    if(e.repeat)return
+    if(e.code==='ArrowRight'||e.code==='ArrowLeft')watch(e.code==='ArrowRight'?1:-1)
+    if(e.code==='KeyC')camera()
+    if(e.code==='Escape'||e.code==='KeyP')results()
     return
   }
   if(keys.includes(e.code)){e.preventDefault();down.add(e.code)}
@@ -444,7 +465,7 @@ function resize(){
   const cap=opt.quality==='high'?2160:opt.quality==='low'?860:1520*adaptive
   const ratio=Math.min(devicePixelRatio,cap/Math.max(w,h))
   cv.width=Math.round(w*ratio);cv.height=Math.round(h*ratio)
-  $('touch').hidden=!(opt.controller==='touch'||(opt.controller==='auto'&&matchMedia('(pointer:coarse)').matches))
+  $('touch').hidden=watching>=0||!(opt.controller==='touch'||(opt.controller==='auto'&&matchMedia('(pointer:coarse)').matches))
   $('fpsReadout').hidden=!opt.fps
 }
 window.addEventListener('resize',()=>{if(race)resize()})
@@ -464,14 +485,14 @@ function setupMap(t){
   const [x,y]=mapXY(t.points[0])
   m.fillStyle='#fff';m.fillRect(x-3,y-12,6,24)
 }
-function drawMap(scene){
+function drawMap(scene,focus){
   map.clearRect(0,0,396,246)
   map.drawImage(mapPic,0,0)
   for(let n=1;n<=race.cars.length;n++){
-    const b=scene.cars[(player+n)%race.cars.length]
+    const b=scene.cars[(focus+n)%race.cars.length]
     map.save();map.translate(...mapXY(b));map.rotate(b.yaw)
     map.beginPath()
-    if(b.index===player){map.moveTo(20,0);map.lineTo(-12,13);map.lineTo(-8,0);map.lineTo(-12,-13);map.closePath()}
+    if(b.index===focus){map.moveTo(20,0);map.lineTo(-12,13);map.lineTo(-8,0);map.lineTo(-12,-13);map.closePath()}
     else map.arc(0,0,9,0,7)
     map.strokeStyle='#15171d';map.lineWidth=5;map.stroke()
     map.fillStyle=b.config.color;map.fill()
@@ -526,10 +547,10 @@ function wheelLoads(c){
   g.font='500 11px Golos, sans-serif'
   g.fillText(air?'Нет контакта':slipping?'Скольжение':'Сцепление',80,125)
 }
-function hud(inp,scene){
-  const c=race.cars[player], elapsed=race.time-c.lapStart
+function hud(inp,scene,focus){
+  const c=race.cars[focus], elapsed=race.time-c.lapStart
   wheelLoads(c)
-  if(c.laps.length>lapsSeen){
+  if(watching<0&&c.laps.length>lapsSeen){
     lapsSeen=c.laps.length;showLapUntil=race.time+1.75
     record(c)
     if(!c.finished)sfx('lap')
@@ -563,7 +584,7 @@ function hud(inp,scene){
   $('damage').style.color=c.damage>.005||hot?'#ff9282':''
   const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
   const issue=c.flipped?'Переворот':c.offTrack?'Вылет':''
-  $('message').textContent=c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
+  $('message').textContent=watching>=0?(c.inPit?'В боксах':issue||trouble||''):c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
     c.broken||c.empty?trouble+' · '+($('touch').hidden?'B — в боксы':'Нажмите «Боксы»'):
     issue?issue+' · '+($('touch').hidden?'Нажмите R':'Нажмите ↻'):
     c.gearBroken&&c.impact>.08?'Шестерни повреждены. Можно ехать дальше':
@@ -572,13 +593,15 @@ function hud(inp,scene){
   $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
   $('pedal').style.background=inp.brake||inp.throttle<0?'#ff6355':'#5ce2a3'
   $('cockpit').hidden=limited||opt.cam!==1||c.offTrack||c.flipped||c.y>0
-  $('wheel').style.transform='rotate('+scene.cars[player].steer*3.6+'rad)'
+  $('wheel').style.transform='rotate('+scene.cars[focus].steer*3.6+'rad)'
   $('map').hidden=opt.cam>=2||(opt.loads&&(!$('touch').hidden||innerHeight<550))
-  if(!$('map').hidden)drawMap(scene)
+  if(!$('map').hidden)drawMap(scene,focus)
 }
 let linkPaused=false
 const lobby=createLobby({
   onName:setNickname,
+  profile:cfg,
+  onTune:tuning,
   onGarage:back,
   onPeer(name,connected){
     if(network&&!guest&&!ended)toast(name+(connected?' снова в гонке':' теряет связь…'))
@@ -607,9 +630,10 @@ const lobby=createLobby({
 function room(){
   dialog('lobby','Сетевая игра','')
   const t=currentTrack()
-  lobby.open(content,{...cfg(),name:nickname.value.trim()},t.name+' · '+num(t.length)+' м · кругов '+opt.laps)
+  lobby.open(content,{...cfg(),name:nickname.value.trim()},t.name+' · '+num(t.length)+' м · кругов '+opt.laps,t.id)
 }
 function launchRoom(peers,cars){
+  if(!sameClass(cars)||cars[0].model!==opt.model)return
   const data={t:'start',ids:peers,configs:cars,track:opt.track,scale:currentTrack().scale,laps:opt.laps}
   lobby.net.send(data)
   launch(data)
@@ -632,12 +656,13 @@ function launch(data){
     !data.configs.every(c=>c&&typeof c==='object'))return
   if(opt.sound)unlock()
   if(data.ids){
-    if(!Array.isArray(data.ids)||data.ids.length!==data.configs.length||data.ids[0]!=='host'||
+    if(!sameClass(data.configs)||!Array.isArray(data.ids)||data.ids.length!==data.configs.length||data.ids[0]!=='host'||
       new Set(data.ids).size!==data.ids.length||!data.ids.includes(lobby.net.id))return
     lobby.lock()
   }
   dismiss()
   linkPaused=false;$('linkState').hidden=true
+  stopWatching()
   network=!!data.ids;ids=data.ids||[];player=network?ids.indexOf(lobby.net.id):0;guest=player>0
   if(network)rankings.stale()
   const t=getTrack(data.track,value(data.scale,.95,1.50,1))
@@ -702,9 +727,42 @@ function resume(){
   paintTime=performance.now();paused=false
   if(opt.sound)unlock()
 }
+// Watching another car changes only the camera and HUD. Input, lap coach,
+// personal best and CSV always stay assigned to the local driver's seat.
+function stopWatching(){
+  watching=-1
+  $('spectator').hidden=true
+  $('game').classList.remove('watching')
+}
+function watch(direction=0){
+  const running=standings().filter(c=>!c.finished)
+  if(!running.length)return results()
+  const current=running.findIndex(c=>c.index===watching)
+  const target=running[current<0?0:(current+direction+running.length)%running.length]
+  if(watching<0){
+    dismiss();clear()
+    if(!network)clock=performance.now()
+    paused=ended=false
+    $('spectator').hidden=false
+    $('game').classList.add('watching')
+    $('touch').hidden=true
+    $('watchPlace').textContent='Финиш · '+(standings().indexOf(race.cars[player])+1)+'-е место'
+  }
+  watching=target.index
+  $('game').style.setProperty('--paint',target.config.color)
+  $('watchName').textContent=target.config.name
+  $('watchPrev').disabled=$('watchNext').disabled=running.length===1
+  $('watchResults').title='Показать результаты (Esc)'
+}
+$('watchPrev').onclick=()=>watch(-1)
+$('watchNext').onclick=()=>watch(1)
+$('watchResults').onclick=()=>results()
 function results(){
   const c=race.cars[player]
-  ended=true;paused=false;updateSound(null,null,false);sfx('finish')
+  const running=c.finished&&race.cars.some(other=>!other.finished)
+  if(watching<0)sfx('finish')
+  stopWatching()
+  ended=true;paused=false;updateSound(null,null,false)
   const rounds=c.laps.map((time,i)=>{
     const splits=coach.sectors[i]||[0,0,0]
     return '<tr><td>'+(i+1)+'</td>'+splits.map(s=>'<td>'+fmt(s)+'</td>').join('')+'<td>'+fmt(time)+'</td></tr>'
@@ -714,12 +772,14 @@ function results(){
     <p>${race.track.name} · ${models[c.config.model]} · ${race.laps||c.laps.length} кр.</p>
     <h3 class="gold">Лучший круг · ${fmt(Math.min(...c.laps))}</h3>
     <table><thead><tr><th>Пилот</th><th>Лучший круг</th><th>Заезд</th></tr></thead><tbody id="standings"></tbody></table>
+    ${running?'<button id="watchAgain" class="primary">Смотреть гонку</button>':''}
     <details><summary>Мои секторы · возвратов ${c.resets}</summary>
       <p>Трасса разделена на три равных участка. Время сектора рассчитано по положению машины.</p>
       <table class="splits"><tr><th>Круг</th><th>С1</th><th>С2</th><th>С3</th><th>Итог</th></tr>${rounds}</table>
       <button id="export">Сохранить CSV</button></details>
     ${guest?'<p>Следующий старт объявит ведущий.</p>':'<button id="again" class="primary">'+(network?'Вернуться в комнату':'Ещё заезд')+'</button>'}
     <button id="leave">Выйти в меню</button>`)
+  if(running)$('watchAgain').onclick=()=>watch()
   $('export').onclick=()=>{
     const config=c.config
     const lines=['Трасса;Длина, м;Модель;Привод;Предел км/ч;Передний дифф.;Задний дифф.;Лимит газа;Мотор;Сцепление;ESP;Круг;Мотор на отсечке, °C;Сектор 1, с;Сектор 2, с;Сектор 3, с;Время, с']
@@ -741,11 +801,14 @@ function results(){
 let cachedScores
 function scoreboard(){
   if(!$('standings'))return
+  if($('watchAgain')&&race.cars.every(c=>c.finished))$('watchAgain').remove()
   const markup=standings().map((c,i)=>`<tr class="${c.index===player?'gold':''}"><td>${i+1}. ${clean(c.config.name)}</td><td>${fmt(c.laps.length?Math.min(...c.laps):0)}</td><td>${c.finished?fmt(c.finishTime):c.laps.length+' кр.'}</td></tr>`).join('')
   if(markup!==cachedScores||!$('standings').children.length){$('standings').innerHTML=markup;cachedScores=markup}
 }
 function toMenu(stay=false){
+  stopWatching()
   clearInterval(timer);cancelAnimationFrame(frame);clear();dismiss()
+  if(guest&&race)opt.model=race.cars[player].config.model
   if(guest&&lobby.net.online&&race){
     opt.track=race.track.id
     if(opt.track==='virage')opt.scale=race.track.scale
@@ -804,7 +867,7 @@ function receive(id,data){
     c.shell=Array.isArray(p)&&p.length===6&&p.every(Number.isFinite)?
       {x:p[0],y:p[1],z:p[2],yaw:p[3],pitch:p[4],roll:p[5]}:null
   }
-  if(!ended)coach.observe(race,race.cars[player])
+  if(!ended&&watching<0)coach.observe(race,race.cars[player])
   feedback.frame(data,performance.now())
   dirty=true
 }
@@ -852,7 +915,7 @@ function tick(now){
     accum-=step
     if(countdown>0){countdown=Math.max(0,countdown-step);continue}
     stepRace(race,inputs,step)
-    if(!ended)coach.observe(race,race.cars[player])
+    if(!ended&&watching<0)coach.observe(race,race.cars[player])
     requestReset=requestPit=false
     if(network)for(let i=1;i<inputs.length;i++)inputs[i].reset=inputs[i].pit=false
   }
@@ -876,11 +939,28 @@ function loop(now){
     const recorded=opt.videoGhost&&race.track.id==='virage'&&race.track.scale===1&&c.config.model==='ldrc'
     const elapsed=race.time-(recorded&&!c.laps.length?(coach.stripeTime??Infinity):c.lapStart)
     const ghost=opt.ghost&&race.cars.length===1&&!network?(recorded?clubGhost(elapsed):coach.ghost(elapsed)):null
-    renderer.render(scene,player,opt.cam,opt.line,dt,ghost,lastInput,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
-    hud(lastInput,scene)
-    if(!countdown&&opt.sound)updateSound(c,lastInput,true)
+    const focus=watching<0?player:watching
+    const car=race.cars[focus]
+    const controls=watching<0?lastInput:{
+      steer:car.steer/specs[car.config.model].steer,throttle:car.u/ratedSpeed(car.config),brake:car.braking
+    }
+    renderer.render(scene,focus,opt.cam,opt.line,dt,ghost,controls,opt.crowd,countdown,opt.quality==='low'||adaptive<.65)
+    hud(controls,scene,focus)
+    if(!countdown&&opt.sound)updateSound(car,controls,true)
   }
-  if(c.finished){if(lapsSeen<c.laps.length)record(c);results();return}
+  if(c.finished){
+    if(watching<0){
+      if(lapsSeen<c.laps.length){lapsSeen=c.laps.length;record(c)}
+      if(race.cars.every(other=>other.finished)){results();return}
+      sfx('finish')
+      watch()
+    }else if(race.cars[watching].finished){
+      watch()
+      if(ended)return
+    }else if(!$('watchNext').disabled&&finishCount()===race.cars.length-1){
+      $('watchPrev').disabled=$('watchNext').disabled=true
+    }
+  }
   frames++
   // Tune render resolution during the start lights. A slow renderer must
   // leave the main thread available for RC input and WebSocket events.

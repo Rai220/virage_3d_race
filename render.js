@@ -465,7 +465,7 @@ export function createRenderer(canvas){
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
   gl.clearColor(.65,.70,.76,1)
   const raceBuffers=[]
-  let stage,guide,gate,shade,models,track,yaw,oldCam,marker
+  let stage,guide,gate,shade,models,track,yaw,oldCam,oldIndex,marker
   const pilotView=new PilotView()
   const effects=createEffects(gl,program,attrs)
   const sceneView={eye:[0,0,0],forward:[0,0,0],up:[0,0,0],right:[0,0,0],lens:[0,0],overview:0,buffer:null}
@@ -545,8 +545,9 @@ export function createRenderer(canvas){
   function render(race,index,cam,showLine,dt,ghost,input={},crowd=true,countdown=0,low=false){
     const c=race.cars[index],aspect=canvas.width/canvas.height
     if(cam===1&&(c.flipped||c.y>0||c.offTrack))cam=0
-    const switched=cam!==oldCam
-    if(cam!==oldCam||c.repair>0)yaw=c.yaw
+    const switched=cam!==oldCam||oldIndex!==index
+    if(switched||c.repair>0)yaw=c.yaw
+    oldIndex=index
     oldCam=cam
     const angle=c.yaw-yaw
     yaw+=Math.atan2(sin(angle),cos(angle))*(cam===1?1:1-Math.exp(-dt*16))

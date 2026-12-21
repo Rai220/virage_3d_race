@@ -47,6 +47,16 @@ function pilot(t) {
   return {links, peerLinks, left, messages, closed, net}
 }
 
+function lineup(id, model='ldrc') {
+  return [{id:'host', car:{name:'Ястреб',model,drive:'awd',power:1}},
+    {id, car:{name:'Лис',model,drive:'rwd',power:.65}}]
+}
+
+function start(pilots, heat=1) {
+  return {t:'start', heat, track:'oval', scale:1, laps:3,
+    ids:pilots.map(p=>p.id), configs:pilots.map(p=>p.car)}
+}
+
 test('online · guest and host cuts, room lock, round replay, private pilot IDs, both return', async t => {
   const observe = [], drops = []
   const board = {
@@ -57,16 +67,17 @@ test('online · guest and host cuts, room lock, round replay, private pilot IDs,
   const host = pilot(t), guest = pilot(t)
   const code = await host.net.host('online', url, 'Ястреб')
   const id = await guest.net.join('online', code, url, 'Лис')
-  guest.net.send({t:'config', car:{name:'Лис'}})
+  const pilots = lineup(id)
+  guest.net.send({t:'config', car:pilots[1].car})
   await until(() => host.net.ping !== null && guest.net.ping !== null && observe.length)
   assert.equal(guest.net.online, true)
   assert.deepEqual(host.net.peers, [id])
   assert.deepEqual(observe[0], [id, pilotKey('Лис'), 'config'])
-  assert.deepEqual(host.messages, [{t:'config',car:{name:'Лис'}}])
+  assert.deepEqual(host.messages, [{t:'config',car:pilots[1].car}])
 
   sockets[1].destroy()
   await until(() => host.peerLinks.length && guest.net.reconnecting)
-  host.net.send({t:'start', heat:1})
+  host.net.send(start(pilots))
   host.net.setLocked(true)
   await until(() => guest.messages.some(m => m.t === 'start'))
   assert.deepEqual(guest.links, [false,true])
@@ -97,16 +108,54 @@ test('online · guest and host cuts, room lock, round replay, private pilot IDs,
   await until(() => host.net.reconnecting && guest.net.reconnecting)
   host.net.send({t:'end'})
   host.net.setLocked(false)
-  host.net.send({t:'start', heat:2})
+  host.net.send(start(pilots,2))
   host.net.setLocked(true)
   await until(() => guest.messages.some(m => m.heat === 2))
-  assert.deepEqual(guest.messages.slice(-2), [{t:'end'}, {t:'start', heat:2}])
+  assert.deepEqual(guest.messages.slice(-2), [{t:'end'}, start(pilots,2)])
   assert.deepEqual(host.net.peers, [id])
   guest.net.close()
   await until(() => host.left.length)
   assert.deepEqual(drops, [id])
   assert.deepEqual(host.left, [id])
 })
+
+for (const kind of ['online','ws']) {
+  test(kind+' · class is pinned for the room, including targeted starts', async t => {
+    const observed = []
+    const board = {observe:(_r,_s,msg)=>observed.push(msg),drop(){}}
+    const {url} = await fixture(t,{publicMode:kind==='online',board})
+    for (const violation of ['roster','start','switch','replay','unknown']) {
+      const host = pilot(t), guest = pilot(t)
+      const code = await host.net.host(kind,url)
+      const id = await guest.net.join(kind,code,url)
+      const pilots = lineup(id,'wltoys')
+      const mixed = [pilots[0],lineup(id)[1]]
+      // The lobby may receive a different model before it completes setup.
+      guest.net.send({t:'config',car:mixed[1].car})
+      await until(()=>host.messages.length)
+      assert.equal(host.messages[0].car.model,'ldrc')
+      host.net.send({t:'roster',pilots:pilots.slice(0,1)})
+      host.net.send({t:'roster',pilots})
+      host.net.send(start(pilots))
+      await until(()=>guest.messages.length>=3)
+      assert.deepEqual(guest.messages[2],start(pilots))
+      if (violation!=='replay') {
+        host.net.send({t:'end'})
+        await until(()=>guest.messages.length===4)
+      }
+      const before = observed.length
+      const count = guest.messages.length
+      const rejected = violation==='roster' ? {t:'roster',pilots:mixed}
+        : start(violation==='switch' ? lineup(id) : violation==='unknown' ? lineup(id,'invalid') : mixed, 2)
+      host.net.send(rejected, violation==='replay' ? id : undefined)
+      await until(()=>guest.closed.length && host.closed.length)
+      assert.match(host.closed[0],/одного класса/)
+      assert.equal(host.closed[0],guest.closed[0])
+      assert.equal(guest.messages.length,count)
+      assert.equal(observed.length,before)
+    }
+  })
+}
 
 test('online · a stolen room number cannot resume a seat, stale seats expire', async t => {
   const {url, sockets} = await fixture(t, {resumeMs:100})

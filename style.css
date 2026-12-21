@@ -444,3 +444,20 @@ td:first-child,th:first-child{text-align:left}
 
 #loadHint { position: fixed; z-index: 20; bottom: 14px; left: 50%; transform: translateX(-50%); width: min(94%,520px); display: flex; align-items: center; gap: 14px; border: 1px solid #ffcc2170; border-radius: 12px; background: #171a20; padding: 12px 16px; box-shadow: 0 6px 20px #0009; line-height: 1.4 }
 #loadHint button { color: var(--accent); flex: none }
+
+/* After the driver's own finish the timing bar follows the selected pilot. */
+#spectator { position:absolute; bottom:var(--gap); left:50%; transform:translateX(-50%); max-width:calc(100% - 16px); display:flex; align-items:center; gap:7px; padding:7px; border:1px solid #ffffff33; background:#0e131bf5; box-shadow:0 4px 16px #0005; border-radius:14px; pointer-events:auto }
+#spectator button { padding:0; width:40px; height:40px; flex:none }
+#spectator #watchResults { padding-inline:15px; width:auto; color:#16130c; background:var(--accent) }
+.watchLabel { display:grid; gap:3px; width:clamp(148px,20vw,224px); min-width:0; padding:0 5px }
+#watchPlace { color:var(--accent); font-size:12px; font-weight:600 }
+#watchName { display:flex; align-items:center; gap:7px; font-size:15px; overflow-wrap:anywhere }
+#watchName:before { content:''; background:var(--paint); width:10px; height:10px; border-radius:50%; flex:none }
+.watching :is(#telemetry,#axleChart,#battery,#touch,#map,#speed), .watching .gameTools button:not([data-action=camera]) { display:none!important }
+@media(max-width:420px),(max-height:480px) {
+ #spectator { gap:4px; bottom:8px; padding:5px }
+ #spectator button { width:34px; height:36px }
+ #spectator #watchResults { padding-inline:9px; font-size:13px }
+ #watchName { font-size:13px }
+ #watchPlace { font-size:11px }
+}
