@@ -89,6 +89,45 @@ test('network · presentation follows host time through bursts at 30, 60 and 120
   }
 })
 
+test('network · a host clock that has stood still does not push rivals into the future',()=>{
+  // Host time in milliseconds. At the lights the host waits for a slow pilot,
+  // and in the middle of a race it can lose its own connection for a moment.
+  const clocks={
+    lights:t=>t<1200?-400:t-1600,
+    link:t=>t<1500?t:t<1880?null:t-380
+  }
+  for(const [name,clock] of Object.entries(clocks)){
+    const race=createRace(track,[config,config],3), motion=guestMotion(race,1,true)
+    const [rival,own]=race.cars, wires=[]
+    rival.z=0
+    own.z=5
+    rival.speed=rival.vx=2
+    let worst=0,compared=0
+    for(let now=0;now<7500;now++){
+      const ms=clock(now)
+      if(now%40===0&&ms!==null){
+        wires.push({at:now+30,time:Math.max(0,ms)/1000,cd:Math.max(0,-ms)/1000,wait:name==='lights'&&now<1200||undefined})
+      }
+      while(wires[0]?.at===now){
+        const {time,cd,wait}=wires.shift()
+        race.time=time
+        rival.x=2*time
+        motion.frame({...packet(race,time),cd,wait},now)
+      }
+      if(now>40&&now%16===0){
+        const {x}=motion.draw(now).cars[0], seen=clock(now-54)
+        // 30 ms on the way and 24 ms to have two snapshots around.
+        if(now>(name==='lights'?1900:5500)){
+          worst=Math.max(worst,Math.abs(x-2*seen/1000))
+          compared++
+        }
+      }
+    }
+    assert.ok(compared>100)
+    assert.ok(worst<.008,name+': '+Math.round(worst*1000)+' mm away')
+  }
+})
+
 test('network · guest preview leaves authoritative pose, wheel angles, battery and timing untouched',()=>{
   const race=createRace(track,[config,config],3)
   const motion=guestMotion(race,1,true)

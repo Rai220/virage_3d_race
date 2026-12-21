@@ -54,6 +54,10 @@ function usable(row){
 // The guest's own clock at the moment captured by a snapshot. The host has
 // simulated every command sent before it and none of the later ones.
 const heard=(ack,row)=>ack+(usable(row)?clamp(row[8],0,480):0)
+// The replay is right while the host keeps hearing this guest. A long way to
+// the host does not matter, but an old command still in force there does.
+const fresh=(ack,row,at)=>Number.isFinite(ack)&&ack>0&&ack<=at&&
+  (usable(row)?row[8]<=350&&at-ack<=900:at-ack<=450)
 
 // Follow the present arc for a moment.
 function coast(out,c,age){
@@ -81,7 +85,7 @@ function place(p,c){
 const TICK=1/120, STEP=1000*TICK
 // Commands replayed at most, and the longest round trip hidden completely.
 // Beyond it the driver's car is shown with the remaining delay.
-const REPLAY=320, LEAD=200
+const REPLAY=500, LEAD=300
 
 // Only one car runs speculative physics. Time, collisions, laps and telemetry
 // received from the host are never overwritten by the presentation layer.
@@ -92,7 +96,7 @@ export function predictor(track,config,beside) {
   let cursor=0, stop=0, live=false, index=0, rest=0
   function input(at,control){
     queue.push({at,steer:control.steer,throttle:control.throttle,brake:control.brake})
-    if(queue.length>40){queue.shift();index=Math.max(0,index-1)}
+    if(queue.length>64){queue.shift();index=Math.max(0,index-1)}
   }
   function clear(){
     live=false
@@ -100,7 +104,7 @@ export function predictor(track,config,beside) {
   }
   function reset(c,at,ack,cd,time,start=ack,extra){
     live=false
-    if(cd||!moving(c)||!Number.isFinite(ack)||ack>at||at-ack>450)return
+    if(cd||!moving(c)||!fresh(ack,extra,at))return
     for(const k of fields)car[k]=c[k]
     car.laps.length=0
     car.progress=c.s
@@ -116,7 +120,7 @@ export function predictor(track,config,beside) {
     for(let j=0;j<4;j++)car.wheels[j].treadSpeed=c.wheels[j].omega*radius
     // Retain past inputs until the host acknowledges them. A late snapshot
     // may require replaying commands already used by an earlier preview.
-    cursor=clamp(start,at-REPLAY,at)
+    cursor=Math.min(start,at)
     stop=at+180
     index=0
     while(index+1<queue.length&&queue[index+1].at<=Math.max(ack,cursor))index++
@@ -125,6 +129,7 @@ export function predictor(track,config,beside) {
   function draw(c,now){
     if(!live||!queue.length)return false
     const end=Math.min(now,stop)
+    cursor=Math.max(cursor,end-REPLAY)
     while(cursor+STEP<=end){
       cursor+=STEP
       // The host rounds a command to its nearest step in the same way.
@@ -248,6 +253,8 @@ function coastTogether(cars,poses,age){
 
 // The host clock advances in 1/120 s steps. Estimate the offset using the
 // least delayed packets and let it drift slowly. Bursts never restart time.
+// That clock can also stop: at the lights until every pilot is there, or when
+// the host reconnects. Then all recent packets are late, and they are right.
 //
 // The driver's car is always shown where its latest commands have brought it.
 // Distant rivals are a moment old, which is the smoothest. A rival within
@@ -266,8 +273,9 @@ export function guestMotion(race,player,predict,delay=predict?24:8){
     return pose
   })
   let offset,inputOffset,lastDraw,latest,pending=false
+  const recent=[]
   function clear(){
-    history.length=0
+    history.length=recent.length=0
     latest=offset=inputOffset=lastDraw=undefined
     reach.fill(0)
     own?.clear()
@@ -291,9 +299,16 @@ export function guestMotion(race,player,predict,delay=predict?24:8){
     if(latest&&(at-latest.at>450||stamp-latest.stamp>450))clear()
     const elapsed=latest?Math.max(0,stamp-latest.stamp):0
     const sampleOffset=stamp-at
-    offset=offset===undefined?sampleOffset:Math.max(offset-elapsed*.003,sampleOffset)
+    if(latest?.data.wait){
+      recent.length=0
+      offset=inputOffset=undefined
+    }
+    recent.push(sampleOffset)
+    if(recent.length>40)recent.shift()
+    const excess=recent.length<40?0:offset-Math.max(...recent)
+    offset=offset===undefined?sampleOffset:Math.max(offset-Math.max(elapsed*.003,excess*.1),sampleOffset)
     const ack=data.ack?.[player], drive=data.drive?.[player]
-    if(own&&Number.isFinite(ack)&&ack>0&&at>=ack&&at-ack<=450){
+    if(own&&fresh(ack,drive,at)){
       const estimate=stamp-heard(ack,drive)
       inputOffset=inputOffset===undefined?estimate:Math.min(inputOffset+elapsed*.004,estimate)
     }

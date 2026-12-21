@@ -178,38 +178,56 @@ test('host · recovery and pit buttons do nothing during the start lights',()=>{
   assert.ok(pages[0].race.cars[1].repair>0)
 })
 
-test('guest · sees the own car exactly where the host will have it, at any distance',()=>{
-  // Weave in circles with a changing throttle and no contacts. Compare what
-  // the guest saw with what the host simulated for the same pedals later.
-  for(const delay of [5,40,90]){
-    const pedals=t=>({steer:.5+.4*Math.sin(t/260),throttle:.3+.12*Math.sin(t/410),brake:0})
-    const seen=[], real=[]
-    let last
-    const {pages,run}=heat({delay,pedals,track:square,onTick(now,[host,guest]){
-      const time=host.race.time
-      if(time!==last){
-        last=time
-        const {ack,age}=host.remote[1].progress(now+7000), car=host.race.cars[1]
-        real.push({at:ack+age,x:car.x,z:car.z,hit:car.impact>0})
-      }
-      if(now>5000&&now<8000&&now%16===1){
-        const {x,z}=guest.view().cars[1]
-        seen.push({at:now+14000,x,z})
-      }
-    }})
-    const {draw}=pages[1]
-    pages[1].view=()=>draw()
-    run(8400)
+// Weave in circles with a changing throttle and no contacts. Compare what the
+// guest saw with what the host simulated for the same pedals, `late` ms before.
+function weave(delay){
+  const pedals=t=>({steer:.5+.4*Math.sin(t/260),throttle:.3+.12*Math.sin(t/410),brake:0})
+  const seen=[], real=[]
+  let last
+  const {pages,run}=heat({delay,pedals,track:square,onTick(now,[host,guest]){
+    const time=host.race.time
+    if(time!==last){
+      last=time
+      const {ack,age}=host.remote[1].progress(now+7000), car=host.race.cars[1]
+      real.push({at:ack+age,x:car.x,z:car.z,hit:car.impact>0})
+    }
+    if(now>5000&&now<8000&&now%16===1){
+      const {x,z}=guest.view().cars[1]
+      seen.push({at:now+14000,x,z})
+    }
+  }})
+  const {draw}=pages[1]
+  pages[1].view=()=>draw()
+  run(8400+delay)
+  assert.ok(!real.some(r=>r.hit),'touched a wall')
+  assert.ok(pages[0].race.cars[1].speed>.8,'too slow to judge')
+  assert.ok(seen.length>150)
+  return function error(late=0){
     const errors=seen.map(s=>{
-      const i=real.findIndex(r=>r.at>=s.at), a=real[i-1], b=real[i]
-      const u=(s.at-a.at)/(b.at-a.at||1)
+      const i=real.findIndex(r=>r.at>=s.at-late), a=real[i-1], b=real[i]
+      const u=(s.at-late-a.at)/(b.at-a.at||1)
       return 1000*Math.hypot(a.x+(b.x-a.x)*u-s.x,a.z+(b.z-a.z)*u-s.z)
     }).sort((a,b)=>a-b)
-    const typical=errors[Math.floor(errors.length*.95)]
-    assert.ok(!real.some(r=>r.hit),'touched a wall')
-    assert.ok(pages[0].race.cars[1].speed>.8,'too slow to judge')
-    assert.ok(errors.length>150)
-    if(process.env.TRACE)console.log(delay+' ms one way, 95% within '+typical.toFixed(1)+' mm, worst '+errors.at(-1).toFixed(1)+' mm, '+pages[0].race.cars[1].speed.toFixed(1)+' m/s')
+    return errors[Math.floor(errors.length*.95)]
+  }
+}
+
+test('guest · sees the own car exactly where the host will have it, at any distance',()=>{
+  for(const delay of [5,40,90,130]){
+    const typical=weave(delay)()
+    if(process.env.TRACE)console.log(delay+' ms one way, 95% within '+typical.toFixed(1)+' mm')
     assert.ok(typical<6,delay+' ms one way: '+typical.toFixed(1)+' mm')
+  }
+})
+
+test('guest · a very long way to the host never switches the prediction off',()=>{
+  for(const delay of [170,230,300]){
+    const error=weave(delay)
+    let late=0
+    for(let t=5;t<=800;t+=5)if(error(t)<error(late))late=t
+    if(process.env.TRACE)console.log(delay+' ms one way, shown '+late+' ms late, 95% within '+error(late).toFixed(1)+' mm')
+    // About 300 ms of the round trip stay hidden, the rest cannot be.
+    assert.ok(late<2*delay-300+70,delay+' ms one way: shown '+late+' ms late')
+    assert.ok(error(late)<12,delay+' ms one way: '+error(late).toFixed(1)+' mm')
   }
 })
