@@ -29,6 +29,7 @@
 <link rel="modulepreload" href="club.js">
 <link rel="modulepreload" href="effects.js">
 <link rel="modulepreload" href="render.js">
+<link rel="modulepreload" href="fallback.js">
 <link rel="modulepreload" href="sound.js">
 <link rel="modulepreload" href="net.js">
 <link rel="modulepreload" href="motion.js">
@@ -139,6 +140,20 @@
   <div class="content" id="content"></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
+<div id="loadHint" role="status" hidden>
+  <span>Игра ещё загружается. Если связь прервалась, попробуйте снова.</span>
+  <button type="button">Обновить</button>
+</div>
+<script>
+  // This notice still works if a module request stalls before the game starts.
+  const hint = document.getElementById('loadHint')
+  const slowLoad = setTimeout(() => { hint.hidden = false }, 12000)
+  hint.querySelector('button').onclick = () => location.reload()
+  document.addEventListener('virage-ready', () => {
+    clearTimeout(slowLoad)
+    hint.remove()
+  }, {once:true})
+</script>
 <noscript>Для заездов включите JavaScript в браузере.</noscript>
 <script type="module" src="main.js"></script>
 </body></html>

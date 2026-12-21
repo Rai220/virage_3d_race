@@ -441,3 +441,6 @@ td:first-child,th:first-child{text-align:left}
 #pins>i.selected,#pins>i.selected:before{background:var(--accent)}
 #pins button{z-index:1}
 #pins button.selected{z-index:2}
+
+#loadHint { position: fixed; z-index: 20; bottom: 14px; left: 50%; transform: translateX(-50%); width: min(94%,520px); display: flex; align-items: center; gap: 14px; border: 1px solid #ffcc2170; border-radius: 12px; background: #171a20; padding: 12px 16px; box-shadow: 0 6px 20px #0009; line-height: 1.4 }
+#loadHint button { color: var(--accent); flex: none }

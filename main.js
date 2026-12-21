@@ -11,6 +11,9 @@ import {unlock,beep,updateSound} from './sound.js'
 import {fields,predictor,validFrame} from './motion.js'
 import {createRace,stepRace,specs} from './sim.js'
 import {createRenderer} from './render.js'
+// Resolve the lightweight renderer before a pilot can join. A guest must be
+// able to handle the first snapshot synchronously, even without WebGL.
+import {createFallback} from './fallback.js'
 
 const $=s=>document.getElementById(s), all=s=>[...document.querySelectorAll(s)]
 function fmt(s){
@@ -624,7 +627,7 @@ $('start').onclick=()=>{
 }
 let timer,frame,clock,stamp,accum,countdown,lastInput,lastSent,fpsTime,frames,inputs,lastArrival,snap,paintTime
 let dirty=false,feedback,ack,lastCommand
-async function launch(data){
+function launch(data){
   if(!Array.isArray(data.configs)||data.configs.length>6||!data.configs.length||
     !data.configs.every(c=>c&&typeof c==='object'))return
   if(opt.sound)unlock()
@@ -651,8 +654,6 @@ async function launch(data){
   if(!renderer){
     try{renderer=createRenderer($('view'))}catch(err){console.warn(err)}
     if(!renderer){
-      const {createFallback}=await import('./fallback.js')
-      if(!race)return
       // A canvas with an allocated but unusable WebGL context cannot switch to Canvas 2D.
       if(!$('view').getContext('2d')){
         const fresh=$('view').cloneNode(false)
@@ -919,3 +920,4 @@ if(location.hash==='#workshop')$('explore').click()
 if(location.hash==='#usb')usbMenu()
 if(invitation())room()
 else if(location.hash==='#online'&&innerWidth<=920)document.querySelector('.setup').scrollIntoView()
+document.dispatchEvent(new Event('virage-ready'))

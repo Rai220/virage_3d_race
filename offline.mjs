@@ -21,7 +21,6 @@ for(const name of ['laps','tracks','recorded','icons','hid','inputs','serial','b
   const body=src.replace(/^export /gm,'')
     .replace(/^import (\{.*?\}) from '\.\/(\w+)\.js'/gm,'const $1=modules.$2;')
     .replace("await import('./workshop.js')","modules.workshop")
-    .replace("await import('./fallback.js')",'modules.fallback')
     .replace("'assets/'+opt.model+'.webp'",'embedded[opt.model]')
   code+='modules.'+name+'=(()=>{\n'+body+'\nreturn {'+names.join(',')+'}})();\n'
 }
