@@ -35,7 +35,7 @@ function launch(options = {}, model = 'ldrc') {
 
 // Constant speed around the centreline. Use the same snapshot fields, units and
 // lap interpolation as the browser, with an independent simulated wall clock.
-function packet(track, time, durations) {
+function packet(track, time, durations, origin = 0) {
   const laps = []
   let stamp = 0
   for (const duration of durations) {
@@ -45,7 +45,7 @@ function packet(track, time, durations) {
   }
   const done = laps.length === durations.length
   const progress = track.length * (laps.length + (done ? 0 : (time-stamp)/durations[laps.length]))
-  const p = track.sample(progress)
+  const p = track.sample(origin + progress)
   const fields = Array(29).fill(0)
   Object.assign(fields, {0:p.x, 1:p.z, 2:p.yaw, 12:p.s, 13:progress, 18:stamp, 19:done ? stamp : 0})
   return [fields, laps, false, false, false, done, false, false, false, null,
@@ -53,7 +53,7 @@ function packet(track, time, durations) {
 }
 
 function play(board, clock, {room=createRoom(), host=[7], friend=[6], start=launch({laps:host.length}),
-  config=start.configs[1], mutate, wall=1, gas=.5}={}) {
+  config=start.configs[1], mutate, wall=1, gas=.5, origin=0}={}) {
   const track = getTrack(start.track, start.scale)
   const guest = room.guests.get('p1')
   const at = clock.ms
@@ -63,7 +63,7 @@ function play(board, clock, {room=createRoom(), host=[7], friend=[6], start=laun
   for (let i=1; i<=end; i++) {
     const time = i / 10
     clock.ms = at + Math.round(time * wall * 1000)
-    const state = {t:'state', time, cars:[packet(track,time,host), packet(track,time,friend)]}
+    const state = {t:'state', time, cars:[host, friend].map(d => packet(track,time,d,origin))}
     mutate?.(state, room)
     if (gas !== null) board.observe(room, guest, {t:'input', g:gas, s:0, b:0})
     board.observe(room, room.host, state)
@@ -129,6 +129,23 @@ test('Records · one fastest lap per private pilot key per course, scale, model 
   for (const q of [{scale:1.25}, {track:'virage',scale:1.001}, {model:'turbo'}, {track:'__proto__'}]) {
     assert.equal(await board.read({...oval, ...q}), null)
   }
+})
+
+test('Records · the club line is under the gantry, and a page with the former stripe still counts', async () => {
+  const clock = {ms:START}
+  for (const scale of [1, 1.25]) {
+    const track = getTrack('virage', scale), category = {...oval, track:'virage', scale}
+    const stripe = track.nearest(3.2*scale, 2.5*scale).s
+    for (const [origin, count] of [[0,2], [stripe,2], [stripe/2,0], [stripe+track.length/4,0]]) {
+      const board = createLeaderboard({now:()=>clock.ms})
+      play(board, clock, {start:launch({track:'virage', scale, laps:2}), host:[9,8], friend:[8,9], origin})
+      assert.equal((await board.read(category)).all.length, count, scale + ' ' + origin)
+    }
+  }
+  // The other layouts have never had another line.
+  const board = createLeaderboard({now:()=>clock.ms})
+  play(board, clock, {origin:getTrack('oval').length*.6})
+  assert.deepEqual((await board.read(oval)).all, [])
 })
 
 test('Records · stable ties, top ten and no private keys in results', async () => {

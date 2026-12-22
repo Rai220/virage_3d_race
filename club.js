@@ -47,6 +47,14 @@ function railMesh(m,rail,t){
   }
 }
 
+// Transponder receivers under the beam, looking straight down at the line.
+export function readers(m,x,y,z,w){
+  for(const k of [-1,0,1]){
+    m.box(x,y-.007,z+k*w*.58,.026,.007,.058,0x2c3038)
+    m.box(x,y-.010,z+k*w*.58,.013,.003,.013,0x8f1b22)
+  }
+}
+
 function bridge(m,t){
   const {x,z}=t.gate,s=t.scale
   const black=0x151418,frame=0x29282c
@@ -73,6 +81,7 @@ function bridge(m,t){
     }
   }
   m.box(x,H-.046,z,.055,.111,2*w+.063,black)
+  readers(m,x,H-.046,z,w)
   for(const side of [-1,1]){
     const a=x+side*.028
     const banner=(width,top,bot,u,v,W,D,offset=0)=>m.label(
@@ -152,10 +161,9 @@ export function buildClub(m,gate,t){
   }
   paddock(m,t)
   for(const rail of t.rails)railMesh(m,rail,t)
-  const start=t.points[0]
   for(let i=0;i<16;i++)for(let k=0;k<2;k++){
-    const z=start.z+t.width*((i+.5)/16-.5)
-    m.box(start.x+(k-.5)*t.width/16,0,z,t.width/16,.001,t.width/16,(i+k)%2?0xe6e4db:0x303036)
+    const z=t.gate.z+t.width*((i+.5)/16-.5)
+    m.box(t.gate.x+(k-.5)*t.width/16,0,z,t.width/16,.001,t.width/16,(i+k)%2?0xe6e4db:0x303036)
   }
   bridge(gate,t)
 }

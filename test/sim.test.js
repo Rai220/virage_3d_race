@@ -353,8 +353,9 @@ test('track seams affect the wheel that crosses first, without frame-rate-depend
     const r=createRace(getTrack('virage'),[{model}])
     const c=r.cars[0],b=specs[model]
     const start=r.track.sample(0)
-    c.x=Math.ceil(start.x*2)/2-b.wheelbase/2
-    c.s=c.x-start.x
+    // The next seam ahead, half a metre apart. The lap begins towards -X.
+    c.x=Math.floor(start.x*2)/2+b.wheelbase/2
+    c.s=start.x-c.x
     c.progress=c.s
     stepRace(r)
     near(c.wheels[0].height,.0005)

@@ -107,18 +107,30 @@ function clubSurface(m,t) {
       prev=p
     }
   }
-  // The gantry is on the far straight, across from the painted start stripe.
-  // Draw it into the underlay to keep every car visible during a crossing.
-  const {x,z}=t.gate
+}
+
+// The checkered line and the reader gantry above it. Both belong to the
+// underlay, to keep every car visible during a crossing.
+function startLine(m,t){
+  const {x,z}=t.gate, w=t.width, size=w/16, post=w/2+(t.half||.018)
   m.save()
   m.translate(x,z)
-  fill('#10101442',-.011,-.448,.081,.91)
-  fill('#17171b',-.032,-.45,.064,.90)
-  for(const k of [-1,1]){
-    fill('#121119',-.069,k*.45-.035,.138,.07)
-    fill('#bc3337',-.047,k*.45-.019,.094,.038)
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) {
+    m.fillStyle = (i+j)%2 ? '#f8f9fa' : '#191f27'
+    m.fillRect((j-1)*size, (i-8)*size, size+.001, size+.001)
   }
-  for(let i=0;i<36;i++)fill('#ebeae5',i%2?-.029:-.015,-.444+i*.0246,.014,.0246)
+  m.fillStyle='#10101455'
+  m.fillRect(-.013,-post,.045,2*post)
+  m.fillStyle='#17171b'
+  m.fillRect(-.022,-post,.044,2*post)
+  for(const k of [-1,1]){
+    m.fillRect(-.05,k*post-.03,.10,.06)
+    m.fillStyle='#bc3337'
+    m.fillRect(-.035,k*post-.015,.07,.03)
+    m.fillStyle='#17171b'
+  }
+  m.fillStyle='#d8333c'
+  for(const k of [-1,0,1])m.fillRect(-.007,k*w*.29-.007,.014,.014)
   m.restore()
 }
 
@@ -163,11 +175,7 @@ export function createFallback(canvas) {
       stroke('#3c424c', w - .028)
       stroke('#484e58', w - .082)
     }
-    const start = t.points[0], size = w / 16
-    for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) {
-      m.fillStyle = (i+j)%2 ? '#f8f9fa' : '#191f27'
-      m.fillRect(start.x + (j-1)*size, start.z + (i-8)*size, size+.001, size+.001)
-    }
+    startLine(m,t)
     if (line) for (let s = .14; s < t.length-.08; s += .205) {
       const p = t.sample(s)
       m.save()

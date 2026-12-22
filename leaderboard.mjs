@@ -12,6 +12,10 @@ const LIMIT = 10
 const digest = data => createHash('sha256').update(data).digest('hex')
 const models = new Set(['ldrc', 'wltoys'])
 const courses = new Map(tracks.map(t => [t.id, t]))
+// Laps begin under the reader gantry. A page opened before the club line moved
+// there still counts from a stripe on the opposite straight. Both are full laps.
+const stripe = courses.get('virage').nearest(3.2, 2.5).s
+const origins = track => track === 'virage' ? [0, stripe] : [0]
 
 function course(track, scale) {
   return courses.has(track) && Number.isFinite(scale) && (track === 'virage'
@@ -149,8 +153,8 @@ function start(room, data, configs, at) {
     // different from that submitted directly by the guest before launch.
     const offered = configs.get(id)
     if (i && (offered?.name !== car.name || offered?.model !== car.model)) return null
-    return {id, pilot, name:car.name, model:car.model, count:0, mask:0, samples:0,
-      resets:0, clock:0, input:-Infinity, drove:!i, dirty:false}
+    return {id, pilot, name:car.name, model:car.model, count:0, masks:origins(track).map(() => 0),
+      samples:0, resets:0, clock:0, input:-Infinity, drove:!i, dirty:false}
   })
   return {track, scale, length:courses.get(track).length * scale, laps, ids, lanes, at, time:0,
     peerAt:-Infinity}
@@ -182,11 +186,12 @@ function inspect(race, lane, car, time) {
   const advance = progress / length - lane.count
   if (advance >= 0 && advance < 1) {
     const sector = 1 << Math.floor(advance * 4)
-    if (!(lane.mask & sector)) {
-      const t = courses.get(race.track)
-      const p = t.sample(progress / scale)
-      if (Math.hypot(x/scale-p.x, z/scale-p.z) < t.width * .75 + .10) lane.mask |= sector
-    }
+    const t = courses.get(race.track)
+    origins(race.track).forEach((origin, i) => {
+      if (lane.masks[i] & sector) return
+      const p = t.sample(origin + progress / scale)
+      if (Math.hypot(x/scale-p.x, z/scale-p.z) < t.width * .75 + .10) lane.masks[i] |= sector
+    })
   }
   lane.samples++
   if (laps.length === lane.count) return stamp === lane.clock
@@ -194,10 +199,11 @@ function inspect(race, lane, car, time) {
   if (!Number.isFinite(lap) || lap < length / (vmax * 1.3) ||
       Math.abs(lane.clock + lap - stamp) > .001 || stamp < race.time - .002 ||
       stamp > time + .002 || progress < length * laps.length - .01) return false
-  const valid = !lane.dirty && lane.mask === 15 && lane.samples >= 6
+  const valid = !lane.dirty && lane.masks.includes(15) && lane.samples >= 6
   lane.count++
   lane.clock = stamp
-  lane.mask = lane.samples = 0
+  lane.masks.fill(0)
+  lane.samples = 0
   lane.dirty = false
   return valid ? Math.round(lap * 1000) : true
 }

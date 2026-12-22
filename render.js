@@ -1,4 +1,4 @@
-import {buildClub} from './club.js'
+import {buildClub,readers} from './club.js'
 import {clubHall,movingHall,clubCeiling,clubWalls} from './hall.js'
 import {createEffects} from './effects.js'
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
@@ -276,7 +276,7 @@ function road(t){
       }
     }
   }
-  const sx=t.points[0].x
+  const sx=t.gate.x
   for(let i=0;i<16;i++)for(let j=0;j<2;j++)m.box(sx+(j-.5)*w/8,0,(i-7.5)*w/8,w/8,.0008,w/8,(i+j)%2?0x1d222a:0xffffff)
   for(const k of [-1,1]){
     for(let j=0;j<3;j++){
@@ -289,6 +289,7 @@ function road(t){
     for(let i=0;i<6;i++)gate.box(sx,.033+i*.036,z,.031,.005,.023,0x323742)
   }
   gate.box(sx,.227,0,.04,.075,2*w+.065,0x11161e)
+  readers(gate,sx,.227,0,w)
   for(const f of [-1,1]){
     const x=sx+.0201*f
     gate.label([x,.301,.109*f],[x,.301,-.109*f],[x,.246,-.109*f],[x,.246,.109*f],0,0,512,125)
@@ -655,10 +656,9 @@ export function createRenderer(canvas){
     const lapBlink=c.laps.length&&race.time-c.lapStart<.45
     if(countdown>0)gl.uniform2f(u.signalState,4-Math.ceil(countdown),0)
     else gl.uniform2f(u.signalState,race.time<1||lapBlink?3:0,lapBlink?2:1)
-    const arch=track.gate||track.points[0]
-    const delta=c.x-arch.x
-    // Keep the bridge out of the chase camera as the driver passes underneath.
-    if(cam!==0||Math.abs(delta)>.43||Math.abs(c.z-arch.z)>track.width*.5+.1)draw(gate)
+    // Keep the beam out of the chase camera just as it goes underneath.
+    const beam=(track.gate.x-eye[0])*co+(track.gate.z-eye[2])*si
+    if(cam!==0||beam<0||beam>.24||Math.abs(c.z-track.gate.z)>track.width*.5+.1)draw(gate)
     gl.enable(gl.BLEND);gl.depthMask(false)
     for(const car of race.cars){
       gl.uniform1f(u.lift,min(1,car.y*6))

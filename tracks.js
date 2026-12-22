@@ -1,10 +1,10 @@
 // Metres on the floor. Each vertex is [x, z, radius of the centreline].
-// The timing loop lies at the first point, on a straight. Positive yaw turns right.
+// The first point lies on a straight. It is the start and finish line, and the
+// reader gantry always stands right above it. Positive yaw turns right.
 const layouts = [
-  // Viewed from the drivers' side (+Z). The painted stripe, not the timing
-  // bridge on the opposite straight, is s=0 for comparing laps to the footage.
+  // Viewed from the drivers' side (+Z), with the gantry on the far straight.
   {id:'virage', name:'Клуб «Вираж»', width:.83, level:'Клубная', note:'По видео клуба · 9 × 6 плиток',
-    nodes:[[3.20,2.5],[4,2.5,.50],[4,.5,.50],[.5,.5,.50],[.5,2.5,.50],[1.5,2.5,.50],[1.5,1.5,.50],[2.5,1.5,.50],[2.5,2.5,.50]]},
+    nodes:[[2.25,.5],[.5,.5,.50],[.5,2.5,.50],[1.5,2.5,.50],[1.5,1.5,.50],[2.5,1.5,.50],[2.5,2.5,.50],[4,2.5,.50],[4,.5,.50]]},
   {id:'hall', name:'Большой зал', width:.84, level:'Средняя', note:'Две шпильки и скоростной внешний сектор',
     nodes:[[2,0],[4.4,0,.52],[4.4,3,.53],[0,3,.50],[0,2,.47],[3.32,2,.48],[3.32,1,.46],[0,1,.47],[0,0,.48]]},
   {id:'oval', name:'Первый старт', width:1, level:'Лёгкая',note:'Широкий овал для отработки руля и газа',
@@ -67,7 +67,7 @@ function clubGeometry(scale){
     const dist=Math.sqrt(min)
     return {nx:nx/dist,nz:nz/dist,clearance:dist-half}
   }
-  return {rails,half,bounds,boundary,gate:{x:2.25*scale,z:.5*scale},version:'club9x6'}
+  return {rails,half,bounds,boundary,version:'club9x6'}
 }
 
 export function buildTrack(data,scale=1) {
@@ -122,7 +122,7 @@ export function buildTrack(data,scale=1) {
     proj.d=(z-proj.z)*cos(proj.yaw)-(x-proj.x)*sin(proj.yaw)
     return proj
   }
-  const track={...data,scale,width,length,bounds,points,sample,nearest,turns:n-1}
+  const track={...data,scale,width,length,bounds,points,sample,nearest,turns:n-1,gate:points[0]}
   if(data.id==='virage')Object.assign(track,clubGeometry(scale))
   return track
 }

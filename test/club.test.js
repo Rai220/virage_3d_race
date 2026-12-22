@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRace, stepRace } from '../sim.js'
-import { getTrack } from '../tracks.js'
+import { getTrack, tracks } from '../tracks.js'
 import { LapCoach } from '../laps.js'
 
 test('the driving surface follows the two measured rail contours, including both narrow tips', () => {
@@ -10,8 +10,7 @@ test('the driving surface follows the two measured rail contours, including both
     assert.deepEqual(t.bounds, {minX:0, minZ:0, maxX:4.5*scale, maxZ:3*scale})
     assert.ok(Math.abs(t.length/scale - (5 + 2 * Math.PI)) < .001)
     assert.equal(t.turns, 8)
-    assert.ok(Math.abs(t.sample(0).x / scale - 3.20)<.001)
-    assert.equal(t.gate.x, 2.25*scale)
+    assert.deepEqual([t.gate.x/scale, t.gate.z/scale], [2.25, .5])
     assert.equal(t.boundary(3.2*scale, 2.5*scale), null)
     // Query from the road towards the obstacles. One straight, both ends
     // of the middle straight and the caps projecting into both hairpins.
@@ -44,7 +43,23 @@ test('club throttle trim and the three LDRC drivers reproduce the observed range
   }
 })
 
-test('practice can run past the finish and a late start synchronises the reference to the stripe', () => {
+test('on every layout the lap starts and ends under the reader gantry, with room for the whole grid', () => {
+  for (const t of [...tracks, getTrack('virage', .95), getTrack('virage', 1.5)]) {
+    const line = t.sample(0), race = createRace(t, Array.from({length:6}, () => ({model:'ldrc', ai:2})), 1)
+    assert.ok(Math.hypot(t.gate.x - line.x, t.gate.z - line.z) < 1e-9, t.id)
+    const past = c => (c.x - t.gate.x) * Math.cos(line.yaw) + (c.z - t.gate.z) * Math.sin(line.yaw)
+    for (const c of race.cars) {
+      // Nose and all, behind the line and on the straight.
+      assert.ok(past(c) < -.084 && past(c) > -.8, t.id)
+      assert.equal(t.sample(c.s - .084).k, 0, t.id)
+    }
+    const [first] = race.cars
+    while (!first.finished && race.time < 90) stepRace(race)
+    assert.ok(first.finished && past(first) >= 0 && past(first) < .06, t.id + ' ' + past(first))
+  }
+})
+
+test('practice can run past the finish and a late start synchronises the reference to the line', () => {
   const race=createRace(getTrack('virage'),[{model:'ldrc',power:.65}],0)
   const [c]=race.cars, coach=new LapCoach()
   for(let i=0;i<360;i++){stepRace(race);coach.observe(race,c)}

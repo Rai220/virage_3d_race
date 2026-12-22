@@ -20,11 +20,14 @@ SAMPLE = """async name => {
     Math.round(.52*h+scale*(z-(b.minZ+b.maxZ)/2)),1,1
   ).data).slice(0,3)
   if(!t.rails)return {surface:pixel(3,0)}
+  const beside=t.gate.z+t.width*3.5/16
   return {
     straight:pixel(1.7,.05), corner:pixel(.50-.45*.6,.50-.45*.8),
     infield:pixel(3.20,1.10), surface:pixel(.5,1.6),
-    gate:pixel(t.gate.x+.014,t.gate.z), post:pixel(t.gate.x,.05),
-    black:pixel(3.2-.026,2.5-.389), white:pixel(3.2+.026,2.5-.389)
+    // The car waits in the middle of the line. Beside it are the beam of the
+    // reader and a square of the line on either side of the beam.
+    gate:pixel(t.gate.x+.014,beside), post:pixel(t.gate.x,.05),
+    white:pixel(t.gate.x-.037,beside), black:pixel(t.gate.x+.042,beside)
   }
 }"""
 

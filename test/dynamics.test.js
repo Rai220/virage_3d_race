@@ -11,6 +11,7 @@ const weight = c => c.wheels.reduce((s, w) => s + w.load, 0)
 // sampling to isolate tire dynamics on explicitly specified contact heights.
 function rig(model, config = {}, hz = 120) {
   const [c] = createRace(tracks[0], [{ model, ...config }]).cars
+  c.yaw = 0
   const b = specs[model]
   function run(input = {}, ticks = 1) {
     for (let i = 0; i < ticks; i++) {
