@@ -2,5 +2,5 @@
   "name": "virage-rc",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test test/*.test.js", "start": "node relay.mjs" }
+  "scripts": { "test": "node --test test/*.test.js" }
 }

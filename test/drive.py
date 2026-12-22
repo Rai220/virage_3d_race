@@ -1,8 +1,7 @@
 """Optional headless Playwright check: real frame loop + simulated standard HID signals."""
 from pathlib import Path
-from os import environ
-from subprocess import Popen, PIPE
 from playwright.sync_api import sync_playwright
+from serve import site
 
 ROOT = Path(__file__).resolve().parents[1]
 # Read the pose for a steering controller. The controller can only send stick and trigger signals.
@@ -67,14 +66,7 @@ def test(page, url):
 
 
 if __name__ == '__main__':
-    with Popen(['node','relay.mjs'], cwd=ROOT, env={**environ,'HOST':'127.0.0.1','PORT':'0'},
-               stdout=PIPE, text=True) as srv:
-        try:
-            srv.stdout.readline()
-            url=srv.stdout.readline().strip()
-            with sync_playwright() as playwright:
-                browser=playwright.chromium.launch(args=['--enable-unsafe-swiftshader'])
-                test(browser.new_page(viewport={"width":960,"height":580}),url)
-                browser.close()
-        finally:
-            srv.terminate()
+    with site() as url, sync_playwright() as playwright:
+        browser=playwright.chromium.launch(args=['--enable-unsafe-swiftshader'])
+        test(browser.new_page(viewport={"width":960,"height":580}),url)
+        browser.close()

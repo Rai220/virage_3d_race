@@ -21,7 +21,7 @@ export function createRecords(element, format) {
     get('.rank-scroll').scrollTop = 0
     if (!result) return
     const rows = result[period]
-    status.textContent = rows.length ? '' : 'Пока нет рекордов. Проедьте первый чистый круг в интернете!'
+    status.textContent = rows.length ? '' : 'Пока нет рекордов. Проедьте первый чистый круг по сети!'
     for (const [i, row] of rows.slice(0, 10).entries()) {
       const tr = body.insertRow()
       tr.insertCell().textContent = i + 1

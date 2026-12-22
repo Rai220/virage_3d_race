@@ -1,8 +1,7 @@
 """Exercise the two lesson rigs and wheel alignment in a real browser without remote media."""
 from pathlib import Path
-from os import environ
-from subprocess import Popen, PIPE
 from playwright.sync_api import sync_playwright
+from serve import site
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -46,16 +45,10 @@ def check(page,url):
 
 
 if __name__=='__main__':
-    with Popen(['node','relay.mjs'], cwd=ROOT, env={**environ,'HOST':'127.0.0.1','PORT':'0'},stdout=PIPE,text=True) as srv:
-        try:
-            srv.stdout.readline()
-            url=srv.stdout.readline().strip()
-            with sync_playwright() as p:
-                browser=p.chromium.launch(args=['--enable-unsafe-swiftshader'])
-                for w,h in [(1366,768),(390,844)]:
-                    page=browser.new_page(viewport={'width':w,'height':h})
-                    check(page,url)
-                    page.close()
-                browser.close()
-        finally:
-            srv.terminate()
+    with site() as url, sync_playwright() as p:
+        browser=p.chromium.launch(args=['--enable-unsafe-swiftshader'])
+        for w,h in [(1366,768),(390,844)]:
+            page=browser.new_page(viewport={'width':w,'height':h})
+            check(page,url)
+            page.close()
+        browser.close()

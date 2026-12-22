@@ -1,16 +1,9 @@
 import {sameClass} from './raceclass.js'
 import {ratedSpeed} from './battery.js'
-import {createNet, defaultRelay} from './net.js'
-
-import {onlineBase, onlineSocket, invitation} from './online.js'
+import {createNet} from './net.js'
+import {onlineSocket, invitation} from './online.js'
 import {validPilot} from './pilotname.js'
 
-const modes = {
-  ...(onlineBase ? {online: 'Интернет'} : {}),
-  ws: 'Устройства клуба',
-  local: 'Вкладки',
-  rtc: 'Напрямую'
-}
 const HOST = 'host'
 const modelName = model => model === 'wltoys' ? 'WLtoys' : 'LDRC'
 const classError = 'В комнате должны быть машины одной модели. Обновите игру и войдите снова.'
@@ -34,7 +27,7 @@ function configFor(c) {
 }
 
 export function createLobby(events) {
-  let panel, me, description, homeRoute, mode, pilot, url, locked = false, generation = 0
+  let panel, me, description, homeRoute, pilot, locked = false, generation = 0
   const roster = new Map(), away = new Set(), tuning = new Set(), incompatible = new Set()
   let roomModel, roomTrack, homeTrack, garageModel, editor
   function stopEditing(){
@@ -217,105 +210,65 @@ export function createLobby(events) {
   }
 
   function setup() {
+    // Only the published game has a server. A local copy is for solo driving.
+    if (!onlineSocket) {
+      panel.innerHTML = `<div class="vl-tip">По сети играют на сайте
+        <a href="https://krestnikov.org/virage_3d_race/#online">krestnikov.org/virage_3d_race</a>.</div>`
+      return
+    }
     panel.innerHTML = `
-      <div class="vl-modes" role="group" aria-label="Способ подключения"></div>
-      <div class="vl-tip"></div>
+      <div class="vl-tip">До шести пилотов. Имя видно в общих рекордах. Придумайте псевдоним без фамилии и контактов.
+        При входе игра выберет модель ведущего с вашими настройками.</div>
       <label>Имя пилота<input class="vl-name" maxlength="16" autocomplete="off"></label>
-      <button type="button" class="vl-garage" hidden></button>
-      <div class="vl-server"></div>
+      <button type="button" class="vl-garage" hidden>В гараж</button>
       <button type="button" class="primary vl-create">Создать комнату · ${modelName(garageModel)}</button>
       <div class="vl-divider">или</div>
-      <div class="vl-enter"></div>
+      <div class="vl-row vl-enter"><input inputmode="numeric" autocomplete="off" maxlength="6" aria-label="Код комнаты" placeholder="Код из 6 цифр">
+        <button type="button" class="vl-join">Войти</button></div>
       <div class="vl-info" role="status"></div>`
-    for (const [key, label] of Object.entries(modes)) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.textContent = label
-      button.setAttribute('aria-pressed', key === mode)
-      button.onclick = () => { generation++; net.close(); mode = key; setup() }
-      find('.vl-modes').append(button)
-    }
-    const name = find('.vl-name'), create = find('.vl-create')
+    const name = find('.vl-name'), create = find('.vl-create'), join = find('.vl-join'), entry = find('.vl-enter input')
     name.value = pilot
     name.oninput = () => { pilot = name.value }
-    const tip = find('.vl-tip')
-    if (mode === 'online') {
-      tip.textContent = 'До шести пилотов. Имя видно в общих рекордах. Придумайте псевдоним без фамилии и контактов.'
-    } else if (mode === 'ws') {
-      const remote = location.protocol !== 'http:' && !url
-      tip.textContent = remote
-        ? 'В клубе откройте адрес, который даст тренер. Для игры с этой страницы укажите сервер клуба.'
-        : 'Откройте игру на одном сервере клуба. Один пилот создаёт комнату, остальные вводят код.'
-      find('.vl-server').innerHTML = `<details><summary>Адрес сервера</summary>
-        <input type="url" aria-label="Адрес сервера" placeholder="wss://…/ws" spellcheck="false" autocomplete="off"></details>`
-      find('details').open = remote
-      const input = find('[type=url]')
-      input.value = url ?? defaultRelay()
-      if (remote) input.value = ''
-      input.oninput = () => { url = input.value.trim() }
-    } else if (mode === 'local') {
-      tip.textContent = 'На одном компьютере откройте игру в двух вкладках одного браузера. Ведущий сообщает код.'
-    } else {
-      tip.textContent = 'Для одной сети Wi-Fi без сервера. Ведущий создаёт комнату и передаёт каждому пилоту отдельное приглашение.'
-    }
-    tip.textContent += ' При входе игра выберет модель ведущего с вашими настройками.'
-    const direct = mode === 'rtc'
-    find('.vl-enter').innerHTML = direct
-      ? `<label>Приглашение ведущего<textarea rows="2" maxlength="32768" spellcheck="false" placeholder="Вставьте приглашение"></textarea></label>
-         <button type="button" class="vl-join">Создать ответ</button>`
-      : `<div class="vl-row"><input inputmode="numeric" autocomplete="off" maxlength="6" aria-label="Код комнаты" placeholder="Код из 6 цифр">
-         <button type="button" class="vl-join">Войти</button></div>`
-    const join = find('.vl-join'), entry = find('.vl-enter input, .vl-enter textarea')
-    if (!direct) {
-      name.onkeydown = e => {
-        if (e.key === 'Enter' && !e.isComposing) {
-          e.preventDefault()
-          if (entry.value) join.click()
-          else entry.focus()
-        }
+    name.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault()
+        if (entry.value) join.click()
+        else entry.focus()
       }
-      if (mode === 'online' && joining) {
-        entry.value = joining
-        const garage = find('.vl-garage')
-        garage.textContent = 'В гараж'
-        garage.hidden = false
-        garage.onclick = () => {
-          if (cleanName(name.value)) events.onName?.(cleanName(name.value))
-          events.onGarage?.()
-        }
-        create.classList.remove('primary')
-        join.classList.add('primary')
-      }
-      entry.oninput = () => { entry.value = entry.value.replace(/\D/g, '') }
-      entry.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); join.click() } }
     }
+    if (joining) {
+      entry.value = joining
+      const garage = find('.vl-garage')
+      garage.hidden = false
+      garage.onclick = () => {
+        if (cleanName(name.value)) events.onName?.(cleanName(name.value))
+        events.onGarage?.()
+      }
+      create.classList.remove('primary')
+      join.classList.add('primary')
+    }
+    entry.oninput = () => { entry.value = entry.value.replace(/\D/g, '') }
+    entry.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); join.click() } }
     function go(hosting) {
       work(hosting ? create : join, async live => {
-        const address = mode === 'online' ? onlineSocket : find('[type=url]')?.value.trim()
-        if (mode === 'ws' && !address) throw Error('Укажите адрес сервера клуба.')
         const nickname = name.value.normalize('NFKC').trim().replace(/ +/g, ' ')
-        if (mode === 'online' && !validPilot(nickname)) {
+        if (!validPilot(nickname)) {
           name.focus()
           throw Error('Нужен псевдоним с буквами. До 16 символов, не больше шести цифр. Допустимы пробел, точка, дефис и подчёркивание.')
         }
-        if (!cleanName(nickname)) { name.focus(); throw Error('Введите имя пилота.') }
         create.disabled = join.disabled = true
-        pilot = me.name = cleanName(nickname)
+        pilot = me.name = nickname
         events.onName?.(pilot)
         description = hosting ? homeRoute : 'Загружаем параметры заезда…'
         try {
-          if (hosting) {
-            await net.host(mode, address, pilot)
-            if (!live()) return
-            roomModel = garageModel
-            roomTrack = homeTrack
-            me = personalCar()
-            roster.set(HOST,me)
-            room()
-          } else {
-            const result = await net.join(mode, entry.value.trim(), address, pilot)
-            if (live() && direct && !net.peers.length) showAnswer(result)
-          }
+          if (!hosting) return await net.join(entry.value.trim(), onlineSocket, pilot)
+          await net.host(onlineSocket, pilot)
+          if (!live()) return
+          roomModel = garageModel
+          roomTrack = homeTrack
+          me = personalCar()
+          roster.set(HOST,me)
+          room()
         } finally {
           create.disabled = join.disabled = false
         }
@@ -333,88 +286,32 @@ export function createLobby(events) {
     setup()
   }
 
-  function showAnswer(answer) {
-    panel.innerHTML = `
-      <div class="vl-tip">Передайте ответ ведущему и подождите, пока он его вставит.</div>
-      <textarea aria-label="Ваш ответ" rows="3" readonly></textarea>
-      <button type="button" class="primary vl-copy">Скопировать ответ</button>
-      <button type="button" class="vl-exit">Отмена</button>
-      <div class="vl-info" role="status"></div>`
-    find('textarea').value = answer
-    copyTo(find('.vl-copy'), find('textarea'))
-    find('.vl-exit').onclick = leave
-  }
-
-  function directInvite() {
-    const div = find('.vl-share')
-    div.innerHTML = '<button type="button" class="vl-offer">Пригласить пилота</button>'
-    const trigger = find('.vl-offer')
-    trigger.onclick = () => work(trigger, async live => {
-      info('Готовим приглашение…')
-      const value = await net.invite()
-      if (!live() || !div.isConnected) return
-      info()
-      div.innerHTML = `
-        <label>Приглашение на 3 минуты<textarea rows="2" readonly></textarea></label>
-        <button type="button" class="vl-copy">Скопировать приглашение</button>
-        <label>Ответ пилота<textarea rows="2" maxlength="32768" spellcheck="false" placeholder="Вставьте ответ"></textarea></label>
-        <div class="vl-row"><button type="button" class="vl-retry">Отмена</button>
-        <button type="button" class="vl-accept">Подключить пилота</button></div>`
-      find('textarea').value = value
-      copyTo(find('.vl-copy'), find('textarea'))
-      find('.vl-retry').onclick = () => {
-        net.cancelInvite(value)
-        directInvite()
-        info()
-      }
-      const accept = find('.vl-accept')
-      accept.onclick = () => work(accept, async live => {
-        await net.accept(find('textarea:not([readonly])').value)
-        if (live()) directInvite()
-      })
-    })
-  }
-
   function room() {
     const hosting = net.id === HOST
     panel.innerHTML = `
       <div class="vl-line"><strong class="vl-class gold"></strong><button class="vl-tune" type="button" hidden>Настроить машину</button></div>
       <div class="vl-route"></div>
-      <div class="vl-share"></div>
-      <div class="vl-line"><strong>Пилоты</strong><span class="vl-count"></span></div>
+      <div class="vl-share"><div class="vl-line"><span>Код комнаты</span>
+          <input class="vl-code" readonly aria-label="Код комнаты">
+          <button type="button" class="vl-copy">Копировать</button></div>
+        <button type="button" class="vl-link">Скопировать ссылку для друзей</button>
+        <input class="vl-address" readonly hidden aria-label="Ссылка на комнату"></div>
+      <div class="vl-line"><strong>Пилоты</strong><span class="vl-ping"></span><span class="vl-count"></span></div>
       <ol class="vl-list"></ol>
       <div class="vl-wait"></div>
       <div class="vl-row"><button type="button" class="vl-exit">Выйти</button>
         ${hosting ? '<button type="button" class="primary vl-launch">На старт</button>' : ''}</div>
       <div class="vl-info" role="status"></div>`
     find('.vl-tune').onclick = tune
-    if (mode !== 'rtc') {
-      find('.vl-share').innerHTML = `<div class="vl-line"><span>Код комнаты</span>
-        <input class="vl-code" readonly aria-label="Код комнаты">
-        <button type="button" class="vl-copy">Копировать</button></div>`
-      find('.vl-code').value = net.code
-      copyTo(find('.vl-copy'), find('.vl-code'))
-      if (mode === 'online') {
-        joining = ''
-        if (invitation()) history.replaceState(null,'',location.pathname + location.search)
-        const button = document.createElement('button')
-        button.className = 'vl-link'
-        button.textContent = 'Скопировать ссылку для друзей'
-        const address = new URL(location.pathname, location.origin)
-        address.hash = 'room=' + net.code
-        const field = document.createElement('input')
-        field.readOnly = true
-        field.hidden = true
-        field.setAttribute('aria-label','Ссылка на комнату')
-        field.value = address.href
-        find('.vl-share').append(button, field)
-        copyTo(button, field)
-      }
-      if (mode !== 'local') {
-        find('.vl-count').before(Object.assign(document.createElement('span'), {className:'vl-ping'}))
-        ping(net.ping)
-      }
-    } else if (hosting) directInvite()
+    joining = ''
+    if (invitation()) history.replaceState(null,'',location.pathname + location.search)
+    const address = new URL(location.pathname, location.origin)
+    address.hash = 'room=' + net.code
+    find('.vl-code').value = net.code
+    find('.vl-address').value = address.href
+    copyTo(find('.vl-copy'), find('.vl-code'))
+    copyTo(find('.vl-link'), find('.vl-address'))
+    ping(net.ping)
     find('.vl-exit').onclick = leave
     if (hosting) {
       find('.vl-launch').onclick = () => {
@@ -460,12 +357,9 @@ export function createLobby(events) {
     }
     find('.vl-wait').textContent = incompatible.size ? 'У пилота другой класс. Попросите его обновить игру и войти снова.' :
       tuning.size ? 'Ждём завершения настройки.' :
-      !hosting ? (roomModel && garageModel !== roomModel ? 'Выбрана ваша ' + modelName(roomModel) + ' для этого класса.' : 'Ведущий запустит заезд.') : roster.size < 2
-      ? (mode === 'rtc' ? 'Пригласите второго пилота.' : 'Передайте код другому пилоту.') : ''
-    if (hosting) {
-      find('.vl-launch').disabled = !canStart()
-      if (mode === 'rtc') find('.vl-share').hidden = net.peers.length >= 5
-    }
+      !hosting ? (roomModel && garageModel !== roomModel ? 'Выбрана ваша ' + modelName(roomModel) + ' для этого класса.' : 'Ведущий запустит заезд.') :
+      roster.size < 2 ? 'Передайте код другому пилоту.' : ''
+    if (hosting) find('.vl-launch').disabled = !canStart()
   }
 
   return {
@@ -481,7 +375,6 @@ export function createLobby(events) {
       if (!net.id) pilot = (myConfig.name || '').trim().slice(0,16)
       me = roomModel ? personalCar() : configFor(myConfig)
       me.name = pilot
-      mode ||= onlineSocket ? 'online' : location.protocol !== 'http:' ? 'rtc' : 'ws'
       if (!net.id || net.id === HOST) description = route
       if (net.id === HOST) {
         roster.set(HOST, me)

@@ -1,4 +1,4 @@
-"""End-to-end race on a private, ephemeral relay.
+"""End-to-end race through a private copy of the game server.
 
 Run with Python 3.10+, Playwright and Chromium installed:
     python test/race_network.py
@@ -8,13 +8,10 @@ each client's normal input path. The physics, race clock, checkpoints,
 network events, standings and persistence are untouched.
 """
 
-import os
-from pathlib import Path
-from subprocess import PIPE, Popen
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
+from serve import service, site, use_service
 
 # Append the probe to the in-browser module only. No debug API in the shipped game.
 PROBE = """
@@ -190,24 +187,16 @@ def scenario(browser, url):
     print("Host disconnect returned guest to main menu, no page errors")
 
 
-def main():
-    with Popen(
-        ["node", "relay.mjs"], cwd=ROOT, stdout=PIPE, text=True,
-        env={**os.environ, "HOST": "127.0.0.1", "PORT": "0"},
-    ) as relay:
-        try:
-            relay.stdout.readline()
-            url = relay.stdout.readline().strip()
-            assert url.startswith("http://127.0.0.1:"), url
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
-                try:
-                    scenario(browser, url)
-                finally:
-                    browser.close()
-        finally:
-            relay.terminate()
-
-
 if __name__ == "__main__":
-    main()
+    with (
+        TemporaryDirectory() as tmp,
+        site() as url,
+        service(url, tmp) as address,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            use_service(browser, address)
+            scenario(browser, url)
+        finally:
+            browser.close()

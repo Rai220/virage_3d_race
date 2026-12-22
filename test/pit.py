@@ -3,11 +3,10 @@
 Needs Node, Playwright and Chromium. Only the standard gamepad is virtual.
 The test drives into the real track barrier and waits on the game's normal clock.
 """
-from os import environ
 from pathlib import Path
-from subprocess import Popen, PIPE
 
 from playwright.sync_api import sync_playwright
+from serve import site
 
 ROOT = Path(__file__).resolve().parents[1]
 GAMEPAD = """
@@ -116,15 +115,7 @@ def check(page, url):
 
 
 if __name__ == '__main__':
-    with Popen(['node', 'relay.mjs'], cwd=ROOT, env={**environ,'HOST':'127.0.0.1','PORT':'0'},
-               stdout=PIPE, text=True) as srv:
-        try:
-            srv.stdout.readline()
-            url = srv.stdout.readline().strip()
-            assert url.startswith('http://127.0.0.1:'), url
-            with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True)
-                check(browser.new_page(viewport={'width':960,'height':640}), url)
-                browser.close()
-        finally:
-            srv.terminate()
+    with site() as url, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        check(browser.new_page(viewport={'width':960,'height':640}), url)
+        browser.close()

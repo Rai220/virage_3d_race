@@ -31,7 +31,7 @@ export async function createService({origins, dir, trustProxy = false}) {
       return reply(503)
     }
   }
-  const server = createRelay({publicMode:true, handler, origins, board, trustProxy})
+  const server = createRelay({handler, origins, board, trustProxy})
   return {server,board}
 }
 

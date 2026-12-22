@@ -1,38 +1,19 @@
-.vr-lobby, .vr-lobby .vl-enter, .vr-lobby .vl-share {
+.vr-lobby, .vr-lobby .vl-share {
   display: grid;
   gap: 12px;
   min-width: 0;
 }
-.vr-lobby .vl-share:empty, .vr-lobby .vl-share[hidden], .vr-lobby .vl-info:empty,
-.vr-lobby .vl-server:empty, .vr-lobby .vl-wait:empty, .vr-lobby .vl-route:empty { display: none }
-.vr-lobby :is(.vl-tip,.vl-wait,.vl-info,.vl-server) { font-size: .88rem; color: #bbc1cb; line-height: 1.45 }
+.vr-lobby :is(.vl-info,.vl-wait,.vl-route):empty { display: none }
+.vr-lobby :is(.vl-tip,.vl-wait,.vl-info) { font-size: .88rem; color: #bbc1cb; line-height: 1.45 }
 .vr-lobby .vl-info.vl-error { color: #ff9d89 }
 .vr-lobby button { min-height: 42px; padding-inline: 12px }
 .vr-lobby button:disabled { opacity: .45; cursor: default }
 .vr-lobby label { display: grid; gap: 6px; min-width: 0 }
-.vr-lobby :is(input,textarea) { width: 100%; min-width: 0; box-sizing: border-box }
+.vr-lobby input { width: 100%; min-width: 0; box-sizing: border-box }
 .vr-lobby input { font-size: 16px }
-.vr-lobby textarea { border: 1px solid #3c4049; background: #111319; color: #cdd3df; padding: 9px; font-size: 14px; resize: vertical }
-.vr-lobby summary { cursor: pointer }
-.vr-lobby details input { margin-top: 7px }
-.vl-divider,.vl-modes,.vl-row,.vl-line,.vl-list li { display: flex; gap: 9px; align-items: center }
-.vl-modes { background: #0f1116; padding: 4px; border-radius: 8px; gap: 2px }
-.vr-lobby .vl-modes button {
-  flex: auto;
-  font-size: .84rem;
-  border: none;
-  padding: 4px 6px;
-  background: transparent;
-  border-radius: 5px;
-  color: #b8c0ce;
-  min-height: 36px;
-  text-transform: none;
-  letter-spacing: normal;
-}
-.vr-lobby .vl-modes button[aria-pressed=true] { background: #323743; color: white }
+.vl-divider,.vl-row,.vl-line,.vl-list li { display: flex; gap: 9px; align-items: center }
 .vl-row { align-items: stretch }
 .vl-row > button { flex: 0 0 auto; min-width: 85px }
-.vl-row > .vl-accept { flex: 1 }
 .vl-row > .vl-launch { flex: 2 }
 .vl-divider { color: #989fad; font-size: .83rem }
 .vl-divider::before,.vl-divider::after { content: ""; height: 1px; background: #333844; flex: auto }
@@ -47,7 +28,6 @@
 .vl-list .vl-self { color: #ffcc22 }
 @media (max-width: 440px) {
   .vl-line > span:first-child:not(:last-child) { flex-basis: 100% }
-  .vr-lobby .vl-modes button { font-size: .78rem }
 }
 
 /* The network menu keeps its start button in reach even with ten results. */
@@ -84,7 +64,6 @@
 .vl-ping.slow { color: #ffd685 }
 .vl-list .waiting { color: #ffbd87 }
 .vr-lobby .vl-link { background: #ffcc2110; border-color: #ffcc2152; color: var(--accent) }
-.vl-modes { display: grid; grid-template-columns: 1fr 1fr }
 @media(min-width:921px) and (max-height:820px) {
   .setup:has(#rankings:not([hidden])) { padding: 14px 19px; gap: 10px }
   .setup:has(#rankings:not([hidden])) .rows { margin-block: -6px }

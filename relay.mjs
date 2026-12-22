@@ -1,20 +1,10 @@
-// Shared LAN / internet relay. Node.js 22+, no packages, one process for all rooms.
+// Rooms of the game server. Node.js 22+, no packages, one process for all rooms.
+// server.mjs starts it together with the records.
 import {createServer} from 'node:http'
 import {createHash, randomInt, randomBytes} from 'node:crypto'
-import {readFile, realpath} from 'node:fs/promises'
 import {isIP} from 'node:net'
-import {networkInterfaces} from 'node:os'
-import {extname, resolve, sep} from 'node:path'
-import {fileURLToPath} from 'node:url'
 import {sameClass} from './raceclass.js'
 
-const HERE = fileURLToPath(import.meta.url)
-const ROOT = await realpath(fileURLToPath(new URL('.', import.meta.url)))
-const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.jpg': 'image/jpeg',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon'
-}
 const MAX = 32768
 const HOST = 'host'
 const CLASS_ERROR = 'Машины должны быть одного класса. Обновите игру на всех устройствах и создайте комнату заново.'
@@ -33,25 +23,6 @@ function matchesRoom(room, data) {
   if (!sameClass(cars)) return false
   room.model ??= cars[0].model
   return room.model === cars[0].model
-}
-
-async function serve(req, res) {
-  try {
-    if (!['GET', 'HEAD'].includes(req.method)) throw Error()
-    let name = req.url.split('?')[0]
-    if (name === '/') name = '/index.html'
-    if (name !== '/index.html' && !/^\/(?:assets\/(?:[\w-]+\/)*)?[\w-][\w.-]*\.(?:js|css|webp|jpg|png|svg|woff2|ico)$/.test(name)) throw Error()
-    const file = resolve(ROOT, '.' + name)
-    if (!file.startsWith(ROOT + sep) || await realpath(file) !== file) throw Error()
-    const body = await readFile(file)
-    res.writeHead(200, {
-      'Content-Type': TYPES[extname(file)], 'Content-Length': body.length,
-      'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'
-    })
-    res.end(req.method === 'HEAD' ? undefined : body)
-  } catch {
-    res.writeHead(404).end()
-  }
 }
 
 // RFC 6455: masked text, continuations and control frames. No compression.
@@ -137,7 +108,7 @@ function wire(socket, head, onMessage, onDrop) {
   return peer
 }
 
-// Public mode is opt-in. The origin is a browser restriction, not an identity.
+// The origin is a browser restriction, not an identity.
 // The rightmost proxy hop must be appended by a trusted, non-bypassable proxy.
 function clientAddress(req, trustProxy) {
   const ip = trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()
@@ -145,11 +116,11 @@ function clientAddress(req, trustProxy) {
 }
 
 export function createRelay({
-  origins = [], publicMode = false, handler, board, trustProxy = false,
+  origins = [], handler, board, trustProxy = false,
   resumeMs = 20000, idleMs = 10 * 60000, maxRoomMs = 3 * 3600000
 } = {}) {
-  if (publicMode && !origins.length) throw Error('Specify trusted origins in public mode.')
-  const server = createServer(handler || (publicMode ? (_, res) => res.writeHead(404).end() : serve))
+  if (!origins.length) throw Error('Specify trusted origins.')
+  const server = createServer(handler || ((_, res) => res.writeHead(404).end()))
   const rooms = new Map(), clients = new Set(), limits = new Map()
   const heartbeat = setInterval(() => {
     for (const client of clients) client.ping()
@@ -160,7 +131,6 @@ export function createRelay({
   server.on('close', () => clearInterval(heartbeat))
 
   function allowed(ip, action, max) {
-    if (!publicMode) return true
     const key = action + ':' + ip
     const now = Date.now()
     let bucket = limits.get(key)
@@ -171,9 +141,6 @@ export function createRelay({
     return ++bucket.count <= max
   }
 
-  function active(room) {
-    if (publicMode) room.last = Date.now()
-  }
   function expire(room) {
     const now = Date.now()
     const left = Math.min(room.until - now, room.last + idleMs - now)
@@ -189,20 +156,17 @@ export function createRelay({
     client.seat = seat
     previous?.stop()
     const {id, room, token} = seat
-    const welcome = {t: 'welcome', id, code: room.code}
-    if (token) {
-      welcome.token = token
-      const others = id === HOST ? Array.from(room.guests.values()) : [room.host]
-      welcome.present = others.filter(p => p.socket).map(p => p.id)
-      welcome.away = others.filter(p => !p.socket).map(p => p.id)
-    }
-    client.send(welcome)
+    const others = id === HOST ? Array.from(room.guests.values()) : [room.host]
+    client.send({
+      t: 'welcome', id, code: room.code, token,
+      present: others.filter(p => p.socket).map(p => p.id),
+      away: others.filter(p => !p.socket).map(p => p.id)
+    })
   }
   function createSeat(room, id, msg) {
     return {
-      id, room, pilotKey: msg.online ? msg.pilotKey : null,
-      // Only a game that can come back with a token gets its seat kept.
-      token: msg.online || msg.resume ? randomBytes(24).toString('base64url') : null,
+      id, room, pilotKey: msg.pilotKey,
+      token: randomBytes(24).toString('base64url'),
       send(packet, encoded) { this.socket?.send(packet, encoded) }
     }
   }
@@ -236,16 +200,15 @@ export function createRelay({
       if (!allowed(client.ip, 'resume', 90)) return client.stop(slow)
       const room = rooms.get(msg.code)
       const seat = msg.id === HOST ? room?.host : room?.guests.get(msg.id)
-      if (!seat?.token || seat.token !== msg.token) {
+      if (!seat || seat.token !== msg.token) {
         return client.stop('Комната закрыта или сервер перезапущен. Создайте новую комнату.')
       }
       attach(seat, client)
       notify(seat, true)
       return
     }
-    if ((publicMode && msg.online !== true) || (msg.online &&
-        (typeof msg.pilotKey !== 'string' || !/^[a-f0-9]{32}$/.test(msg.pilotKey)))) {
-      return client.stop('Обновите игру и выберите «Интернет».')
+    if (msg.online !== true || typeof msg.pilotKey !== 'string' || !/^[a-f0-9]{32}$/.test(msg.pilotKey)) {
+      return client.stop('Обновите страницу игры.')
     }
     if (msg.t === 'host') {
       if (!allowed(client.ip, 'host', 10)) return client.stop(slow)
@@ -255,7 +218,7 @@ export function createRelay({
       const room = {code, guests: new Map(), seq: 0, last: Date.now(), until: Date.now() + maxRoomMs}
       room.host = createSeat(room, HOST, msg)
       rooms.set(code, room)
-      if (publicMode) expire(room)
+      expire(room)
       return attach(room.host, client)
     }
     if (!allowed(client.ip, 'join', 30)) return client.stop(slow)
@@ -266,7 +229,7 @@ export function createRelay({
     if (room.guests.size >= 5) return client.stop('В комнате уже шесть пилотов.')
     const guest = createSeat(room, 'p' + ++room.seq, msg)
     room.guests.set(guest.id, guest)
-    active(room)
+    room.last = Date.now()
     attach(guest, client)
     room.host.send({t: 'join', id: guest.id})
   }
@@ -277,14 +240,12 @@ export function createRelay({
     if (seat.socket !== client || seat.deleted) return
     const {room, id} = seat
     const hosting = seat === room.host
-    if (publicMode) {
-      if (Date.now() >= client.reset) {
-        client.reset = Date.now() + 1000
-        client.bytes = client.configs = 0
-      }
-      client.bytes += bytes
-      if (client.bytes > (hosting ? 384 : 48) * 1024) return remove(seat, slow)
+    if (Date.now() >= client.reset) {
+      client.reset = Date.now() + 1000
+      client.bytes = client.configs = 0
     }
+    client.bytes += bytes
+    if (client.bytes > (hosting ? 384 : 48) * 1024) return remove(seat, slow)
     if (msg.t === 'bye') return remove(seat)
     if (msg.t === 'ping') {
       if (Number.isSafeInteger(msg.n)) client.send({t: 'pong', n: msg.n})
@@ -306,19 +267,18 @@ export function createRelay({
       // dropping this packet alone would leave the guests waiting forever.
       if (!matchesRoom(room, msg.data)) return remove(seat, CLASS_ERROR)
     }
-    if (publicMode) {
-      if (!hosting && (bytes > 1024 || !['config', 'input'].includes(msg.data?.t))) return
-      if (!hosting && msg.data.t === 'config' && ++client.configs > 6) return remove(seat, slow)
-      if (hosting && !['start', 'state', 'roster', 'end'].includes(msg.data?.t)) return
+    if (!hosting) {
+      if (bytes > 1024 || !['config', 'input'].includes(msg.data?.t)) return
+      if (msg.data.t === 'config' && ++client.configs > 6) return remove(seat, slow)
+    } else if (msg.data?.t === 'state') {
       // Clients continue sending snapshots and neutral inputs on the results screen.
       // Once all cars have finished those messages must not pay for an empty session.
-      if (hosting && msg.data.t === 'state') {
-        const cars = msg.data.cars
-        if (Array.isArray(cars) && cars.length <= 6 && cars.every(car => car?.[5] === true)) room.finished = true
-      } else if (hosting && (msg.data.t === 'start' || msg.data.t === 'end')) room.finished = false
-    }
-    if (!room.finished) active(room)
-    if (!msg.to && board && seat.pilotKey) board.observe(room, seat, msg.data)
+      const cars = msg.data.cars
+      if (Array.isArray(cars) && cars.length <= 6 && cars.every(car => car?.[5] === true)) room.finished = true
+    } else if (msg.data?.t === 'start' || msg.data?.t === 'end') room.finished = false
+    else if (msg.data?.t !== 'roster') return
+    if (!room.finished) room.last = Date.now()
+    if (!msg.to) board?.observe(room, seat, msg.data)
     const data = {t: 'data', id, data: msg.data}
     if (hosting && msg.round && typeof msg.round === 'string' && msg.round.length < 32) data.round = msg.round
     if (!hosting) room.host.send(data)
@@ -336,7 +296,7 @@ export function createRelay({
     const seat = client.seat
     if (!seat || seat.deleted || seat.socket !== client) return
     seat.socket = null
-    if (!seat.token || client.left) return remove(seat)
+    if (client.left) return remove(seat)
     notify(seat, false)
     seat.timeout = setTimeout(() => remove(seat), resumeMs)
     seat.timeout.unref()
@@ -347,11 +307,9 @@ export function createRelay({
     const h = req.headers
     const key = h['sec-websocket-key']
     const ip = clientAddress(req, trustProxy)
-    const trusted = origins.includes(h.origin) || (!publicMode &&
-      (!h.origin || h.origin === 'http://' + h.host || h.origin === 'https://' + h.host))
     if (req.method !== 'GET' || req.url !== '/ws' || h.upgrade?.toLowerCase() !== 'websocket' ||
         h['sec-websocket-version'] !== '13' || !/^[\w+/]{22}==$/.test(key || '') ||
-        !trusted || clients.size >= 120 || !allowed(ip, 'open', 120)) {
+        !origins.includes(h.origin) || clients.size >= 120 || !allowed(ip, 'open', 120)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
@@ -364,18 +322,4 @@ export function createRelay({
     client.timer = setTimeout(() => client.stop('Время подключения истекло.'), 10000)
   })
   return server
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === HERE) {
-  const origins = (process.env.ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
-  const port = Number(process.env.PORT || 8080)
-  const host = process.env.HOST || '0.0.0.0'
-  const server = createRelay({origins})
-  server.listen(port, host, () => {
-    const addresses = host === '0.0.0.0'
-      ? Object.values(networkInterfaces()).flat().filter(n => n.family === 'IPv4').map(n => n.address)
-      : [host]
-    console.log('Вираж · адреса для подключения')
-    for (const address of addresses) console.log('http://' + address + ':' + server.address().port + '/')
-  })
 }

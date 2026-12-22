@@ -1,7 +1,7 @@
 """Check both production renderers on a static mixed grid, with no GPU required."""
 
-from online import node
 from playwright.sync_api import sync_playwright
+from serve import site
 
 CHECK = """async webgl => {
   const {createRace}=await import('./sim.js')
@@ -36,7 +36,7 @@ CHECK = """async webgl => {
 
 
 if __name__ == "__main__":
-    with node("relay.mjs") as url, sync_playwright() as pw:
+    with site() as url, sync_playwright() as pw:
         browser = pw.chromium.launch(
             headless=True, args=["--enable-unsafe-swiftshader"]
         )

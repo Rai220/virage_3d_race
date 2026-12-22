@@ -1,8 +1,8 @@
 """Exercise the post-finish controls locally on a mobile browser with four cars."""
 
 import race_network
-from online import node
 from playwright.sync_api import sync_playwright
+from serve import site
 
 
 def exercise(browser, url):
@@ -75,7 +75,7 @@ def exercise(browser, url):
 
 
 if __name__ == "__main__":
-    with node("relay.mjs") as url, sync_playwright() as pw:
+    with site() as url, sync_playwright() as pw:
         b = pw.chromium.launch(headless=True, args=["--disable-webgl"])
         try:
             exercise(b, url)

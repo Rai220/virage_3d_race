@@ -32,21 +32,20 @@ function setup(t) {
   }
 }
 
-async function room(env,kind,welcome={token:'secret',present:[],away:[]}) {
+async function room(env) {
   const links=[], closed=[], messages=[]
   const net=createNet({onLink:up=>links.push(up),onClose:reason=>closed.push(reason),
     onMessage:(id,data)=>messages.push(data)})
-  const opened=net.host(kind,'ws://relay.test/ws','Ястреб')
+  const opened=net.host('ws://relay.test/ws','Ястреб')
   const socket=env.sockets.at(-1)
   socket.open()
-  socket.receive({t:'welcome',id:'host',code:'123456',...welcome})
+  socket.receive({t:'welcome',id:'host',code:'123456',token:'secret',present:[],away:[]})
   assert.equal(await opened,'123456')
   return {net,socket,links,closed,messages}
 }
 
-for(const kind of ['online','ws'])test(kind+' · a hidden tab does not mistake its own sleep for a lost connection',async t=>{
-  const env=setup(t), {net,socket,links}=await room(env,kind)
-  assert.equal(socket.sent[0].resume,true)
+test('online · a hidden tab does not mistake its own sleep for a lost connection',async t=>{
+  const env=setup(t), {net,socket,links}=await room(env)
   env.pong(socket)
   // Browsers wake a hidden tab once a minute.
   for(let minute=0;minute<5;minute++){
@@ -71,19 +70,8 @@ for(const kind of ['online','ws'])test(kind+' · a hidden tab does not mistake i
   net.close()
 })
 
-test('ws · an older club server without seats works as before',async t=>{
-  const env=setup(t), {socket,links,closed}=await room(env,'ws',{})
-  for(let i=0;i<10;i++)env.beat(2000)
-  assert.deepEqual(socket.take('ping'),[])
-  assert.deepEqual(closed,[])
-  socket.drop()
-  assert.equal(closed.length,1)
-  assert.match(closed[0],/Связь потеряна/)
-  assert.deepEqual(links,[])
-})
-
 for(const confirmed of [true,false])test('online · a start '+(confirmed?'known to the server is repeated only to the pilots':'lost with the connection is repeated for everyone'),async t=>{
-  const env=setup(t), {net,socket}=await room(env,'online')
+  const env=setup(t), {net,socket}=await room(env)
   env.pong(socket)
   socket.receive({t:'join',id:'p1'})
   const start={t:'start',ids:['host','p1'],configs:[{model:'ldrc'},{model:'ldrc'}]}
@@ -102,8 +90,8 @@ for(const confirmed of [true,false])test('online · a start '+(confirmed?'known 
   net.close()
 })
 
-test('ws · a crowded connection drops stale positions but not the events of the race',async t=>{
-  const env=setup(t), {net,socket}=await room(env,'ws')
+test('online · a crowded connection drops stale positions but not the events of the race',async t=>{
+  const env=setup(t), {net,socket}=await room(env)
   socket.receive({t:'join',id:'p1'})
   const state={t:'state',cars:'x'.repeat(2000)}
   assert.equal(net.send(state),true)
@@ -113,34 +101,5 @@ test('ws · a crowded connection drops stale positions but not the events of the
   assert.equal(net.send(state),false)
   assert.equal(net.send({t:'end'}),true)
   assert.equal(socket.take('data').length,3)
-  net.close()
-})
-
-test('rtc · a slow pilot misses old positions, never the start or the finish',async t=>{
-  const real=globalThis.RTCPeerConnection, channels=[]
-  t.after(()=>{globalThis.RTCPeerConnection=real})
-  globalThis.RTCPeerConnection=class {
-    iceGatheringState='complete';signalingState='stable'
-    createDataChannel(){const dc={readyState:'open',bufferedAmount:0,sent:[],send(text){this.sent.push(JSON.parse(text).t)}};channels.push(dc);return dc}
-    async createOffer(){return {type:'offer',sdp:'offer'}}
-    async setLocalDescription(d){this.localDescription=d;this.signalingState='have-local-offer'}
-    async setRemoteDescription(){this.signalingState='stable'}
-    close(){}
-  }
-  const net=createNet()
-  await net.host('rtc')
-  for(let i=0;i<2;i++){
-    const {key}=JSON.parse(atob(await net.invite()))
-    await net.accept(btoa(JSON.stringify({key,type:'answer',sdp:'answer'})))
-    channels[i].onopen()
-  }
-  const state={t:'state',cars:'x'.repeat(2000)}
-  channels[1].bufferedAmount=100000
-  assert.equal(net.send(state),true)
-  assert.deepEqual(channels.map(c=>c.sent),[['state'],[]])
-  for(const t of ['start','roster','end'])net.send({t})
-  assert.deepEqual(channels[1].sent,['start','roster','end'])
-  channels[0].bufferedAmount=100000
-  assert.equal(net.send(state),false)
   net.close()
 })

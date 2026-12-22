@@ -13,8 +13,8 @@ from statistics import quantiles
 from tempfile import TemporaryDirectory
 
 import race_network as race
-from online import node
 from playwright.sync_api import sync_playwright
+from serve import service, site, use_service
 
 # A late message holds up subsequent messages before the next burst. This is a
 # deterministic delay schedule rather than a trace from a particular device.
@@ -65,7 +65,7 @@ def instrument_renderer(route):
     route.fulfill(response=source, body=source.text().replace(anchor, CAPTURE))
 
 
-def pilot(browser, url, service, errors, mobile, steady):
+def pilot(browser, url, errors, mobile, steady):
     page = browser.new_page(
         viewport={"width": 844, "height": 390}
         if mobile
@@ -75,14 +75,6 @@ def pilot(browser, url, service, errors, mobile, steady):
         has_touch=mobile,
     )
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    online = (race.ROOT / "online.js").read_text()
-    online = (
-        f"export const onlineBase='{service}'\n"
-        + online[online.index("export const onlineSocket") :]
-    )
-    page.route(
-        "**/online.js", lambda r: r.fulfill(content_type="text/javascript", body=online)
-    )
     page.route("**/main.js", race.instrument)
     if mobile:
         page.add_init_script(BURSTS.replace("STEADY", "true" if steady else "false"))
@@ -125,10 +117,10 @@ def measure(draws, index):
     return p95, stalls / len(errors)
 
 
-def exercise(browser, url, service, steady=False):
+def exercise(browser, url, steady=False):
     errors = []
     host, guest = (
-        pilot(browser, url, service, errors, mobile, steady) for mobile in [False, True]
+        pilot(browser, url, errors, mobile, steady) for mobile in [False, True]
     )
     race.join_room(host, guest)
     host.click(".vl-launch")
@@ -169,12 +161,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with (
         TemporaryDirectory() as tmp,
-        node("relay.mjs") as url,
-        node("server.mjs", ORIGINS=url.rstrip("/"), RECORDS_DIR=tmp) as service,
+        site() as url,
+        service(url, tmp) as address,
         sync_playwright() as pw,
     ):
         browser = pw.chromium.launch(headless=True, args=["--disable-webgl"])
         try:
-            exercise(browser, url, service, args.steady)
+            use_service(browser, address)
+            exercise(browser, url, args.steady)
         finally:
             browser.close()

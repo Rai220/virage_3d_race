@@ -816,7 +816,7 @@ function toMenu(stay=false){
   stopWatching()
   timer?.();timer=null;cancelAnimationFrame(frame);clear();dismiss()
   if(guest&&race)opt.model=race.cars[player].config.model
-  if(guest&&lobby.net.online&&race){
+  if(guest&&lobby.net.id&&race){
     opt.track=race.track.id
     if(opt.track==='virage')opt.scale=race.track.scale
   }

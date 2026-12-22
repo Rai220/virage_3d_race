@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+from serve import site
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -189,15 +190,7 @@ def check(page, url):
 
 
 if __name__ == '__main__':
-    with subprocess.Popen(['node','relay.mjs'], cwd=ROOT, stdout=subprocess.PIPE, text=True,
-                          env={**os.environ,'HOST':'127.0.0.1','PORT':'0'}) as srv:
-        try:
-            srv.stdout.readline()
-            url = srv.stdout.readline().strip()
-            assert url.startswith('http://127.0.0.1:'), url
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
-                check(browser.new_page(viewport={'width':960,'height':640}), url)
-                browser.close()
-        finally:
-            srv.terminate()
+    with site() as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        check(browser.new_page(viewport={'width':960,'height':640}), url)
+        browser.close()

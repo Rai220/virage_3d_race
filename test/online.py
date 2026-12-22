@@ -1,53 +1,25 @@
 """Two isolated browser profiles, local public-mode relay, no public submissions."""
 
-import os
-from contextlib import contextmanager
-from subprocess import PIPE, Popen
+import json
 from tempfile import TemporaryDirectory
+from urllib.request import urlopen
 
 import race_network as race
 from playwright.sync_api import sync_playwright
+from serve import service, site, use_service
 
 
-@contextmanager
-def node(script, **kwargs):
-    env = dict(os.environ, HOST="127.0.0.1", PORT="0", **kwargs)
-    with Popen(["node", script], cwd=race.ROOT, env=env, stdout=PIPE, text=True) as p:
-        try:
-            line = p.stdout.readline()
-            assert line, script
-            yield (
-                p.stdout.readline().strip()
-                if script == "relay.mjs"
-                else "http://127.0.0.1:" + line.strip().split()[-1]
-            )
-        finally:
-            p.terminate()
-            p.wait(timeout=10)
+def exercise(browser, url):
+    new_page = browser.new_page
 
-
-def exercise(browser, url, service):
-    online = (race.ROOT / "online.js").read_text()
-    online = (
-        "export const onlineBase = '"
-        + service
-        + "'\n"
-        + online[online.index("export const onlineSocket") :]
-    )
-    original = browser.new_page
-
-    def new_page(**kwargs):
-        p = original(**kwargs)
-        p.route(
-            "**/online.js",
-            lambda r: r.fulfill(content_type="text/javascript", body=online),
-        )
+    def page(**kwargs):
+        p = new_page(**kwargs)
         p.add_init_script("""window.WebSocket=class TestWS extends WebSocket {
           constructor(...args) { super(...args); window.sock=this; }
         }""")
         return p
 
-    browser.new_page = new_page
+    browser.new_page = page
     errors = []
     host = race.open_pilot(browser, url, "Тренер", False, errors)
     host.locator(".vl-create").click()
@@ -59,7 +31,7 @@ def exercise(browser, url, service):
         host.locator('.vl-share [aria-label="Ссылка на комнату"]').input_value()
         == url + "#room=" + code
     )
-    guest = new_page(viewport={"width": 900, "height": 670})
+    guest = page(viewport={"width": 900, "height": 670})
     guest.on("pageerror", lambda e: errors.append(str(e)))
     guest.route("**/main.js", race.instrument)
     guest.goto(url + "#room=" + code)
@@ -157,25 +129,19 @@ def exercise(browser, url, service):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp, node("relay.mjs") as url, sync_playwright() as pw:
+    with TemporaryDirectory() as tmp, site() as url, sync_playwright() as pw:
         browser = pw.chromium.launch(
             headless=True, args=["--enable-unsafe-swiftshader"]
         )
         try:
-            with node(
-                "server.mjs", ORIGINS=url.rstrip("/"), RECORDS_DIR=tmp
-            ) as service:
-                exercise(browser, url, service)
-            with node(
-                "server.mjs", ORIGINS=url.rstrip("/"), RECORDS_DIR=tmp
-            ) as service:
-                import json
-                from urllib.request import urlopen
-
+            with service(url, tmp) as address:
+                use_service(browser, address)
+                exercise(browser, url)
+            with service(url, tmp) as address:
                 for model in ("ldrc", "wltoys"):
                     result = json.load(
                         urlopen(
-                            service + "/api/records?track=oval&scale=1&model=" + model
+                            address + "/api/records?track=oval&scale=1&model=" + model
                         )
                     )
                     assert result["week"] == result["month"] == result["all"]

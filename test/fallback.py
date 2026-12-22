@@ -1,10 +1,9 @@
 """Canvas 2D smoke test with WebGL disabled. Run with Python, Playwright and Chrome."""
 
-from os import environ
 from pathlib import Path
-from subprocess import PIPE, Popen
 
 from playwright.sync_api import sync_playwright
+from serve import site
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,17 +67,10 @@ def check(page, url):
 
 
 if __name__ == "__main__":
-    with Popen(["node", "relay.mjs"], cwd=ROOT, stdout=PIPE, text=True,
-               env={**environ, "HOST":"127.0.0.1", "PORT":"0"}) as server:
+    with site() as address, sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True,
+            args=["--disable-webgl", "--disable-webgl2"])
         try:
-            server.stdout.readline()
-            address = server.stdout.readline().strip()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(channel="chrome", headless=True,
-                    args=["--disable-webgl", "--disable-webgl2"])
-                try:
-                    check(browser.new_page(viewport={"width":1280,"height":800}), address)
-                finally:
-                    browser.close()
+            check(browser.new_page(viewport={"width":1280,"height":800}), address)
         finally:
-            server.terminate()
+            browser.close()
