@@ -87,6 +87,7 @@ export function createNet(events = {}) {
     heartbeat?.()
     heartbeat = undefined
     globalThis.removeEventListener?.('pagehide', exitPage)
+    globalThis.removeEventListener?.('freeze', exitPage, true)
     for (const call of calls.values()) call.stop()
     calls.clear()
     peers.clear()
@@ -100,8 +101,11 @@ export function createNet(events = {}) {
   }
 
   // Say goodbye when the tab is closed. The others would wait for it otherwise.
+  // A page that the browser puts aside may come back, for example after an
+  // accidental swipe. It keeps its seat.
   function exitPage(e) {
-    if (!e.persisted) close()
+    if (e.persisted || e.type === 'freeze') link?.pause()
+    else close()
   }
 
   function begin(kind, hosting) {
@@ -111,6 +115,7 @@ export function createNet(events = {}) {
     active = {}
     id = hosting ? HOST : ''
     globalThis.addEventListener?.('pagehide', exitPage)
+    globalThis.addEventListener?.('freeze', exitPage, true)
   }
 
   function waiting(ms, message) {
@@ -161,6 +166,11 @@ export function createNet(events = {}) {
         const n = Math.round(performance.now())
         if (session.unconfirmed) session.unconfirmed = n
         channel.send(JSON.stringify({t: 'ping', n}))
+      },
+      // The browser is about to cut the connection with the same code as for a
+      // closed page, and the server would give the seat away. Cut it first.
+      pause() {
+        if (token && channel) lost(channel)
       },
       stop() {
         retry?.()

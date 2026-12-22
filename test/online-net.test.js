@@ -204,6 +204,42 @@ test('ws · a closed page gives its seat back at once, a broken connection keeps
   assert.equal(host.peerLinks.length, 2)
 })
 
+test('online · a page put aside by the browser comes back to its seat', async t => {
+  const {url, sockets} = await fixture(t)
+  const host = pilot(t), guest = pilot(t)
+  const code = await host.net.host('online', url, 'Ястреб')
+  // Only the guest's page receives the events below.
+  const page = new EventTarget(), opened = [], Socket = globalThis.WebSocket
+  globalThis.addEventListener = page.addEventListener.bind(page)
+  globalThis.removeEventListener = page.removeEventListener.bind(page)
+  globalThis.WebSocket = class extends Socket {
+    constructor(address) { super(address); opened.push(this) }
+  }
+  t.after(() => {
+    delete globalThis.addEventListener
+    delete globalThis.removeEventListener
+    globalThis.WebSocket = Socket
+  })
+  const id = await guest.net.join('online', code, url, 'Лис')
+  await until(() => host.net.peers.length)
+  // An accidental swipe back, then a tab frozen in the background.
+  for (const event of [Object.assign(new Event('pagehide'), {persisted:true}), new Event('freeze')]) {
+    const seen = host.peerLinks.length
+    page.dispatchEvent(event)
+    // The browser itself cuts what is still open, with the code of a closed page.
+    if (opened.at(-1).readyState < 2) sockets.at(-1).emit('data', Buffer.from([0x88,0x82,0,0,0,0,0x03,0xe9]))
+    await until(() => host.left.length || host.peerLinks.length === seen + 2)
+    assert.deepEqual(host.left, [])
+    assert.deepEqual(host.peerLinks.slice(seen), [[id,false],[id,true]])
+    await until(() => guest.links.at(-1))
+  }
+  assert.equal(opened.length, 3)
+  assert.deepEqual(guest.closed, [])
+  page.dispatchEvent(Object.assign(new Event('pagehide'), {persisted:false}))
+  await until(() => host.left.length)
+  assert.deepEqual(host.left, [id])
+})
+
 test('online · a start lost with the connection still counts for the records', async t => {
   const starts = []
   const {url, sockets} = await fixture(t, {
