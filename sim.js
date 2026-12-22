@@ -2,7 +2,8 @@
 // LD2801 / K989 dimensions, club speed limits. Tire, motor response, CG and impact coefficients
 // are model parameters, not measurements of a particular chassis.
 import {initBattery, stepBattery, packs, ratedSpeed} from './battery.js'
-import {carContact, railContact} from './impacts.js'
+import {carContact, contact, railContact} from './impacts.js'
+import {gearSlip, grind, intact, landing, overall, pace, pull, repairTime, shellLoose, strike, wheelBroken} from './damage.js'
 import {newWheels, driveWheels} from './dynamics.js'
 
 export const specs = {
@@ -49,7 +50,7 @@ export function createRace(track, configs, laps = 3) {
       wheels: newWheels(), duty: 0, heave: 0, heaveRate: 0, braking: 0, reverse: false,
       motorTemp: AMBIENT, thermal: 1,
       air: null, y: 0, vy: 0, roll: 0, pitch: 0, rollRate: 0, pitchRate: 0,
-      impact: 0, damage: 0, flipped: false, broken: false, offTrack: false,
+      impact: 0, harm: intact(), damage: 0, flipped: false, broken: false, offTrack: false,
       shell: null, gearBroken: false, gearPhase: 0, drift: 0, frontSkid: 0, rearSkid: 0,
       inPit: false, pitHeld: false,
       repair: 0, resets: 0, resetHeld: false,
@@ -113,7 +114,7 @@ export function pit(race, c) {
   if (c.finished || c.inPit || (!c.damage && !c.empty && !(c.soc < .75))) return false
   reposition(race, c)
   c.inPit = true
-  c.repair = 9 + 7 * c.damage
+  c.repair = repairTime(c.harm, !!c.shell)
   return true
 }
 
@@ -148,23 +149,35 @@ function looseBody(s, dt) {
   }
 }
 
-function damage(c, severity) {
-  c.impact = Math.max(c.impact, Math.min(1, severity / 2))
-  // Accumulated impact energy above the foam bumper's useful range. These are
-  // training thresholds, not measured part failure loads.
-  c.damage = Math.min(1, c.damage + .135 * Math.max(0, severity - .8) ** 2)
-  if (c.damage >= .27 && !c.shell) {
+// Bookkeeping after any blow: what has come off or stopped working.
+function settleDamage(c, speed) {
+  c.impact = Math.max(c.impact, Math.min(1, speed / 2))
+  if (!c.shell && shellLoose(c.harm, speed)) {
     c.shell = { x:c.x, z:c.z, y:c.y+.018, yaw:c.yaw, roll:c.roll, pitch:c.pitch,
-      vx:c.vx*.46, vz:c.vz*.46, vy:Math.min(1.8,.64+severity*.26), spin:c.yawRate < 0 ? -8 : 8 }
+      vx:c.vx*.46, vz:c.vz*.46, vy:Math.min(1.8,.64+speed*.26), spin:c.yawRate < 0 ? -8 : 8 }
+    c.harm.clips = 1
   }
-  if (c.damage >= .57) c.gearBroken = true
-  if (c.damage >= 1) c.broken = true
+  if (c.harm.gears >= 1) c.gearBroken = true
+  if (wheelBroken(c.harm)) c.broken = true
+  c.damage = overall(c.harm, !!c.shell)
+}
+
+// The point and the direction of the blow are in world axes, from the centre
+// of the car. A car that goes over the rail has given only a part of its
+// energy to the bumper.
+function crash(c, speed, x, z, nx, nz) {
+  const co = Math.cos(c.yaw), si = Math.sin(c.yaw)
+  strike(c.harm, body(c), {
+    speed: c.y > 0 ? .75 * speed : speed, x: co*x + si*z, z: co*z - si*x,
+    fx: co*nx + si*nz, fz: co*nz - si*nx, drive: Math.abs(c.duty), bare: !!c.shell,
+  })
+  settleDamage(c, speed)
 }
 
 // A stripped drive skips teeth under load. It can still crawl over a nearby finish line.
 function topSpeed(c) {
-  const max = ratedSpeed(c.config) * (1 - .22 * c.damage) * c.battery.factor
-  return c.gearBroken ? Math.min(.84, max * .32) : max
+  const max = ratedSpeed(c.config) * c.battery.factor
+  return c.gearBroken ? Math.min(.84, max * .32) : max * (1 - .3 * gearSlip(c))
 }
 
 // Integrate one rotation about the horizontal launch axis. Independent Euler
@@ -199,7 +212,8 @@ function flight(c, dt) {
   c.flipped = Math.cos(c.roll) * Math.cos(c.pitch) < 0
   a.rest = c.flipped ? Math.PI * Math.sign(c.roll || c.pitch || 1) : 0
   c.y = .0001
-  damage(c, -c.vy + (c.flipped ? .8 : 0))
+  landing(c.harm, body(c), {speed:-c.vy, roll:c.roll, pitch:c.pitch, upturned:c.flipped, bare:!!c.shell})
+  settleDamage(c, -c.vy + (c.flipped ? .8 : 0))
   c.vy *= -(body(c).suspension && !c.flipped ? .22 : .14)
   c.vx *= .58
   c.vz *= .58
@@ -228,18 +242,30 @@ function integrate(c, input, dt) {
     c.vz *= drag
     c.yawRate *= drag
     freeWheels(c,dt)
-  } else driveWheels(c, input, dt, body(c), topSpeed(c))
+    const wreck = c.flipped ? -1 : c.harm.bent.indexOf(1)
+    if (wreck >= 0) {
+      // The corner without its wheel rests on the carpet.
+      c.roll = approach(c.roll, wreck % 2 ? .07 : -.07, dt)
+      c.pitch = approach(c.pitch, wreck < 2 ? -.045 : .045, dt)
+    }
+  } else {
+    const max = topSpeed(c)
+    driveWheels(c, input, dt, body(c), max)
+    // Worn teeth go on wearing while the motor pulls.
+    if (!c.gearBroken && grind(c.harm, Math.min(1, Math.abs(c.duty - c.u / max)), dt)) settleDamage(c, 0)
+  }
   c.x += c.vx * dt
   c.z += c.vz * dt
   if (!c.air || c.air.settling) c.yaw += c.yawRate * dt
 }
 
-function contact(a, b) {
+function collide(a, b) {
   const A = body(a), B = body(b)
   const impulse = carContact(a, A, b, B)
   if (impulse > 0) {
-    damage(a, impulse / A.mass)
-    damage(b, impulse / B.mass)
+    const {ax, az, bx, bz, nx, nz} = contact
+    crash(a, impulse / A.mass, ax, az, -nx, -nz)
+    crash(b, impulse / B.mass, bx, bz, nx, nz)
   }
 }
 
@@ -264,7 +290,7 @@ function timing(race, c, dt) {
       c.d=p.d+(c.z-z)*Math.cos(p.yaw)-(c.x-x)*Math.sin(p.yaw)
     }
   }else hit=railContact(c,body(c),p,t.width)
-  if (hit > 0) damage(c, hit)
+  if (hit > 0) crash(c, hit, contact.ax, contact.az, -contact.nx, -contact.nz)
   if (c.offTrack) return
   c.s = p.s
   c.progress += delta
@@ -281,12 +307,20 @@ function timing(race, c, dt) {
   }
 }
 
+// A bot stops for repairs only if limping on would cost it more time.
+function needsPit(race, c) {
+  if (c.broken || c.empty) return true
+  const remaining = race.laps ? race.laps * race.track.length - c.progress : Infinity
+  if (c.gearBroken) return remaining > 4
+  const left = remaining / Math.max(.5, c.progress / race.time)
+  return c.damage > .15 && left * (1 / pace(c) - 1) > repairTime(c.harm, !!c.shell) + 2
+}
+
 // Pure pursuit with a speed envelope from the curvature and the distance to each bend.
 // The driver can see the course, but can only interact via the same controls as a human.
 function pilot(race, c, dt) {
   const track = race.track, cfg = c.config, b = body(c)
-  const remaining = race.laps * track.length - c.progress
-  if (!c.y && (c.broken || c.empty || (c.gearBroken && (!race.laps || remaining > 4)))) {
+  if (!c.y && needsPit(race, c)) {
     pit(race, c)
     return c.command
   }
@@ -363,7 +397,8 @@ function pilot(race, c, dt) {
   const steering = Math.atan(curvature * b.wheelbase * (1 + .07 * spools))
   if (angle > .55) speed = Math.min(speed, .9)
   const error = speed - c.u
-  c.command.steer = clamp(steering / b.steer, -1, 1)
+  // Hold against a bent steering rod, as a person does.
+  c.command.steer = clamp((steering - pull(c.harm)) / b.steer, -1, 1)
   c.command.throttle = clamp(speed / max + error * .91 + .04, 0, 1)
   c.command.brake = clamp(-error * 1.2 - .05, 0, .85)
   return c.command
@@ -415,6 +450,7 @@ function tick(race, inputs, dt) {
       if (c.inPit && c.repair === 0) {
         c.inPit = c.broken = c.gearBroken = false
         c.damage = c.gearPhase = 0
+        c.harm = intact()
         c.shell = null
         initBattery(c, 1)
       }
@@ -427,7 +463,7 @@ function tick(race, inputs, dt) {
     if (c.finished || c.repair || c.offTrack || c.y > 0 || c.flipped) continue
     for (let j = i + 1; j < cars.length; j++) {
       const b = cars[j]
-      if (!b.finished && !b.repair && !b.offTrack && !b.flipped && !b.y) contact(c, b)
+      if (!b.finished && !b.repair && !b.offTrack && !b.flipped && !b.y) collide(c, b)
     }
     timing(race, c, dt)
   }

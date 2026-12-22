@@ -154,6 +154,7 @@ def check(page):
         elif path in (
             "sim.js",
             "impacts.js",
+            "damage.js",
             "dynamics.js",
             "hall.js",
             "club.js",

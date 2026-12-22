@@ -1,4 +1,5 @@
 // One local motor, not a mix of remote cars. No samples or worklet downloads.
+import {askew, gearSlip} from './damage.js'
 let ctx, out, noise, engine
 const pulses = new Set()
 const volume = .27
@@ -107,7 +108,7 @@ export function updateSound(car, input, isOn) {
   if (!engine) {
     const voices = [voice('triangle'), voice('sine'), voice('sine'), voice('noise', true), voice('triangle')]
     for (const v of voices) v.source.start()
-    engine = { voices, next: 0, impact: 0, steer: car.steer, last: now }
+    engine = { voices, next: 0, tap: 0, impact: 0, steer: car.steer, last: now }
   }
 
   const impact = unit(car.impact)
@@ -116,14 +117,21 @@ export function updateSound(car, input, isOn) {
     pulse('sine', 285, 82, .41 * impact, now, .14)
   }
   engine.impact = impact
-  // A stripped gear repeatedly catches and releases under motor load.
-  if (car.gearBroken && !car.broken && !car.empty && !car.repair && Math.abs(input.throttle)>.06 &&
+  // Worn teeth repeatedly catch and release under motor load.
+  const worn = gearSlip(car)
+  if (worn > .05 && !car.broken && !car.empty && !car.repair && Math.abs(input.throttle)>.06 &&
       (engine.phase==null||car.gearPhase<engine.phase)){
-    const force=.25+.75*Math.abs(input.throttle)
+    const force=worn*(.25+.75*Math.abs(input.throttle))
     pulse('noise',4100,1600,.54*force,now,.029)
     pulse('triangle',860,235,.20*force,now+.004,.021)
   }
-  engine.phase=car.gearBroken?car.gearPhase:null
+  engine.phase=worn>.05?car.gearPhase:null
+  // A shell with loose mounts taps on the chassis.
+  const loose=Math.abs(askew(car))
+  if(loose&&car.speed>.4&&!car.y&&now>engine.tap){
+    engine.tap=now+.06+.12*Math.random()
+    pulse('noise',3400,1500,.16*loose*unit(car.speed/2),now,.022)
+  }
   if (now < engine.next) return
   engine.next = now + .022
   const [shaft, brushes, gears, tires, servo] = engine.voices

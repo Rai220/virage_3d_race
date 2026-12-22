@@ -1,6 +1,7 @@
 // Wire values are untrusted, even in a private room. Validate the whole frame
 // before advancing the race clock or mutating any cars.
 import {carContact} from './impacts.js'
+import {copy} from './damage.js'
 import {createRace, stepRace, specs} from './sim.js'
 export const fields='x z yaw steer y roll pitch speed u vx vz yawRate s progress impact skid repair damage lapStart finishTime resets voltage current soc gearPhase heave braking motorTemp thermal'.split(' ')
 
@@ -112,6 +113,7 @@ export function predictor(track,config,beside) {
     preview.time=time
     car.air=car.shell=null
     car.gearBroken=c.gearBroken
+    copy(car.harm,c.harm)
     car.offTrack=car.flipped=car.broken=car.empty=false
     const drive=usable(extra)?extra:null
     for(let i=0;i<dynamics.length;i++)car[dynamics[i]]=drive?drive[i]*.001:0

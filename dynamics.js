@@ -1,5 +1,6 @@
 // SI units. Wheel order FL, FR, RL, RR. +x forward, +z right, clockwise yaw.
 // fx, fy and slipAngle are expressed in each steered tire's rolling/lateral frame.
+import {gearSlip} from './damage.js'
 const G = 9.81
 const { abs, sign, min, max, sin, cos, atan, tan, sqrt } = Math
 const clamp = (v, lo, hi) => min(hi, max(lo, v))
@@ -128,12 +129,12 @@ function gyro(c, b, steer, u) {
 }
 
 export function driveWheels(c, input, dt, b, maxSpeed) {
-  const cfg = c.config, w = c.wheels
+  const cfg = c.config, w = c.wheels, {toe, bent} = c.harm
   const co = cos(c.yaw), si = sin(c.yaw)
   const u = c.vx * co + c.vz * si, v = c.vz * co - c.vx * si
   const gas = limit(input.throttle || 0, 1)
   const braking = clamp(input.brake || 0, 0, 1)
-  const steer = gyro(c, b, limit(input.steer || 0, 1) * b.steer, u) * (1 - .18 * c.damage)
+  const steer = gyro(c, b, limit(input.steer || 0, 1) * b.steer, u) * (1 - .18 * max(bent[0], bent[1]))
   c.steer += limit(steer - c.steer, b.servo * dt)
 
   // Brush motor: first-order ESC response and back EMF. Brake overrides drive.
@@ -141,9 +142,13 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
   c.duty += (target - c.duty) * (1 - Math.exp(-dt / (abs(target) > abs(c.duty) ? .009 : .005)))
   const pwm = abs(c.duty) < 1e-5 ? 0 : c.duty
   const rolling = .38 + .035 * abs(u)
-  if (c.gearBroken) c.gearPhase = (c.gearPhase + (5 + 11 * abs(pwm)) * dt) % 1
-  const teeth = c.gearBroken ? (c.gearPhase < .45 ? .04 : .37) : 1
-  const acceleration = b.accel * cfg.motor * (1 - .22 * c.damage) * c.battery.factor * teeth
+  // Worn teeth skip under load, now and then at first and all the time in the
+  // end. Gentle throttle keeps them meshed for longer.
+  const slip = gearSlip(c), load = min(1, abs(pwm - u / max(.05, maxSpeed)))
+  const skip = c.gearBroken ? 1 : slip * (.3 + .7 * load)
+  if (slip) c.gearPhase = (c.gearPhase + (5 + 11 * abs(pwm)) * dt) % 1
+  const teeth = c.gearPhase < .45 * skip ? 1 - .96 * skip : 1 - .63 * skip
+  const acceleration = b.accel * cfg.motor * c.battery.factor * teeth
   const motor = acceleration * (pwm - u / max(.05, maxSpeed)) + rolling * pwm
   // The K989's 2S motor pulls much harder from rest, but lifting the
   // throttle allows the shaft to coast. Active braking stays separate.
@@ -166,7 +171,8 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
   for (let i = 0; i < 4; i++) {
     const t = w[i]
     // Ackermann geometry about the rear axle. The inside wheel turns more.
-    t.angle = i < 2 ? atan(tangent / (1 - tangent * t.z / b.wheelbase)) : 0
+    // A crash can leave any wheel pointing slightly aside.
+    t.angle = (i < 2 ? atan(tangent / (1 - tangent * t.z / b.wheelbase)) : 0) + toe[i]
     t.cos = cos(t.angle)
     t.sin = sin(t.angle)
     const forward = u - t.z * c.yawRate, lateral = v + t.x * c.yawRate
@@ -175,18 +181,20 @@ export function driveWheels(c, input, dt, b, maxSpeed) {
     // Less grip on a driven rigid rear axle during a sustained power slide.
     const loss = i >= 2 && cfg.drive !== 'fwd' && !cfg.rearDiff && !b.suspension ? .27 * c.drift : 0
     const compression = b.loadLoss * clamp(t.load / nominalLoad - 1, 0, 1)
-    t.cap = t.load * mu * (1 - loss - compression)
+    t.cap = t.load * mu * (1 - loss - compression) * (1 - .2 * bent[i])
     t.stiffness = 3 * t.cap / max(.8, abs(t.along))
   }
   // The ESC also brakes through the motor shaft. The coasting axle of a 2WD
   // model only sees tire and bearing drag. Do not brake through zero speed.
-  const brake = sign(u) * min(max(0, abs(u) / dt - rolling), 11 * braking)
+  const drags = rolling * (1 + 2 * (bent[0] + bent[1] + bent[2] + bent[3]))
+  const brake = sign(u) * min(max(0, abs(u) / dt - drags), 11 * braking)
   transmission(c, b.mass * (thrust * (1 - braking) - brake), pwm * maxSpeed * (1 - braking))
 
   let fx = 0, fz = 0, moment = 0
   for (let i = 0; i < 4; i++) {
     const t = w[i]
-    const stop = sign(t.along) * min(abs(t.along) / dt, rolling) * t.load / G
+    // A bent axle rubs and holds its corner of the car back.
+    const stop = sign(t.along) * min(abs(t.along) / dt, rolling * (1 + 8 * bent[i])) * t.load / G
     t.fx = limit(t.driveForce - stop, t.cap)
     // Combined slip, with a smooth drop from peak grip to sliding friction.
     const available = sqrt(max(0, t.cap * t.cap - t.fx * t.fx))

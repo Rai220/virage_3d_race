@@ -1,4 +1,5 @@
 import {ratedSpeed} from './battery.js'
+import {diagnose,gearSlip,pack,pull,repairTime,unpack} from './damage.js'
 import {LapCoach} from './laps.js'
 import {clubGhost,clubTime} from './recorded.js'
 import {tracks,getTrack} from './tracks.js'
@@ -504,7 +505,7 @@ function drawMap(scene,focus){
   }
 }
 const standings=()=>race.cars.slice().sort((a,b)=>a.finished&&b.finished?a.finishTime-b.finishTime:b.progress-a.progress)
-let coach, lapsSeen=0,signal,showLapUntil=0
+let coach, lapsSeen=0,signal,showLapUntil=0,faultSeen='',showFaultUntil=0
 // Optional teaching overlay: per-wheel percentages of the total current
 // contact load. Zero load in flight. Red marks combined longitudinal/lateral slip.
 const tireChart=$('axleChart').getContext('2d')
@@ -551,6 +552,25 @@ function wheelLoads(c){
   g.font='500 11px Golos, sans-serif'
   g.fillText(air?'Нет контакта':slipping?'Скольжение':'Сцепление',80,125)
 }
+// The car from above beside the speedometer. A worn part turns yellow, then red.
+let partsDrawn
+const tone=v=>v<.03?'#aebaca':`hsl(${Math.round(50-50*Math.min(1,v))} 100% 66%)`
+function drawParts(c){
+  const h=c.harm,key=[pack(h),!!c.shell,c.gearBroken].join()
+  if(key===partsDrawn)return
+  partsDrawn=key
+  const svg=$('parts'),paint=(id,v,name='stroke')=>svg.querySelector(id).setAttribute(name,tone(v))
+  svg.toggleAttribute('hidden',!c.damage)
+  h.dents.forEach((v,i)=>paint('.corner'+i,v))
+  svg.querySelector('.shell').setAttribute('opacity',c.shell?.18:1)
+  svg.querySelector('.shell').setAttribute('transform',`rotate(${c.shell?0:(20*Math.max(0,h.clips-.3)).toFixed(1)} 17 26)`)
+  h.bent.forEach((v,i)=>{
+    paint('.wheel'+i,v,'fill')
+    svg.querySelector('.wheel'+i).setAttribute('transform',`rotate(${Math.round(h.toe[i]*170)} ${i%2?30:4} ${i<2?13:40})`)
+  })
+  paint('.rod',Math.min(1,Math.max(Math.abs(pull(h))/.05,Math.abs(h.toe[0]-h.toe[1])/.1)))
+  paint('.gear',gearSlip(c)?.25+.75*gearSlip(c):h.gears)
+}
 function hud(inp,scene,focus){
   const c=race.cars[focus], elapsed=race.time-c.lapStart
   wheelLoads(c)
@@ -571,9 +591,15 @@ function hud(inp,scene,focus){
   $('time').textContent=elapsed>0?fmt(elapsed):'00.000'
   $('best').textContent=c.laps.length?fmt(Math.min(...c.laps)):'—'
   $('kmh').textContent=(c.u<-.08?'−':'')+(c.speed*3.6).toFixed(1)
-  const trouble=c.broken?'Сломана серва':c.empty?'Батарея села':c.gearBroken?'Сорваны шестерни':c.shell?'Слетел кузов':''
-  const hot=c.thermal<.995
-  $('damage').textContent=trouble||(hot?'Перегрев · сбросьте газ':c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление')
+  const fault=diagnose(c),hot=c.thermal<.995
+  const trouble=c.empty&&!c.broken?'Батарея села':fault?.level>1?fault.text:''
+  $('damage').textContent=trouble||(hot?'Перегрев · сбросьте газ':fault?fault.text:c.damage>.005?'Урон '+Math.round(c.damage*100)+'%':opt.assist?'Помощь в поворотах':'Ручное управление')
+  drawParts(c)
+  // Name a new fault for a moment and say how to drive with it.
+  if(faultSeen!==(fault?.text||'')){
+    faultSeen=fault?.text||''
+    showFaultUntil=fault?.level?race.time+2.6:0
+  }
   $('motorTemp').textContent=Math.round(c.motorTemp)+' °C'
   $('motorHeat').classList.toggle('hot',hot)
   $('motorHeat').firstElementChild.textContent=hot?'Тяга '+Math.round(c.thermal*100)+'%':'Мотор'
@@ -583,15 +609,16 @@ function hud(inp,scene,focus){
   $('chargeBar').firstElementChild.style.width=100*c.soc+'%'
   $('battery').classList.toggle('depleted',c.empty||c.soc<.2||c.voltage/(c.config.model==='ldrc'?1:2)<3.42)
   $('pitButton').hidden=c.repair>0||(!c.damage&&!c.empty&&c.soc>=.75)
-  $('pitButton').title='Ремонт в боксах (B или Shift + R) · '+(9+7*c.damage).toFixed(1)+' с · ремонт и новая батарея'
+  $('pitButton').querySelector('span').textContent='Боксы · '+Math.round(repairTime(c.harm,!!c.shell))+' с'
   $('game').classList.toggle('pilot',opt.cam===4)
-  $('damage').style.color=c.damage>.005||hot?'#ff9282':''
+  $('damage').style.color=trouble||hot?'#ff9282':fault?.level?'#ffd166':''
   const wrong=c.speed>.35&&Math.cos(c.yaw-race.track.sample(c.s).yaw)*c.u<-.24
   const issue=c.flipped?'Переворот':c.offTrack?'Вылет':''
+  if(race.time<showFaultUntil&&(issue||c.repair>0))showFaultUntil=race.time+2.6
   $('message').textContent=waiting?(performance.now()-launched>600?'Ждём пилотов…':''):watching>=0?(c.inPit?'В боксах':issue||trouble||''):c.repair>0?(c.inPit?'В боксах · ':'Возврат · ')+c.repair.toFixed(1)+' с':
     c.broken||c.empty?trouble+' · '+($('touch').hidden?'B — в боксы':'Нажмите «Боксы»'):
     issue?issue+' · '+($('touch').hidden?'Нажмите R':'Нажмите ↻'):
-    c.gearBroken&&c.impact>.08?'Шестерни повреждены. Можно ехать дальше':
+    race.time<showFaultUntil?fault.text+(fault.advice&&' · '+fault.advice):
     wrong?'Обратное направление':race.time<showLapUntil?'Круг '+lapsSeen+' · '+fmt(c.laps[lapsSeen-1]):''
   $('steering').style.left=50+46*inp.steer+'%'
   $('pedal').style.width=Math.max(Math.abs(inp.throttle),inp.brake)*100+'%'
@@ -699,7 +726,7 @@ function launch(data){
   clear();resize();renderer.setup(race);setupMap(t)
   chartStamp=-1
   coach=new LapCoach()
-  lapsSeen=showLapUntil=accum=frames=lastSent=0
+  lapsSeen=showLapUntil=showFaultUntil=accum=frames=lastSent=0
   countdown=3;signal=null;usedHelp=opt.assist
   inputs=cars.map(()=>({}));remote=cars.map(commandTimeline)
   feedback=guest?guestMotion(race,player,true):null
@@ -838,7 +865,9 @@ function snapshot(now){
       Math.round(w.travel*1e5),Math.round(w.skid*100),Math.round(w.load*100)])])
   const heard=remote.map(r=>r.progress(now))
   const drive=race.cars.map((c,i)=>i?replayState(c,heard[i].age):null)
-  lobby.net.send({t:'state',time:race.time,cd:countdown,wait:waiting||undefined,cars,ack:heard.map(h=>h.ack),drive})
+  const harm=race.cars.map(c=>pack(c.harm))
+  lobby.net.send({t:'state',time:race.time,cd:countdown,wait:waiting||undefined,cars,ack:heard.map(h=>h.ack),drive,
+    harm:harm.some(Boolean)?harm:undefined})
 }
 function receive(id,data){
   if(data.t==='start'&&!race&&screen==='lobby'){
@@ -866,6 +895,8 @@ function receive(id,data){
     fields.forEach((k,j)=>c[k]=a[0][j])
     c.laps=a[1];c.flipped=a[2];c.offTrack=a[3];c.broken=a[4];c.finished=a[5]
     c.gearBroken=!!a[6];c.inPit=!!a[7];c.empty=!!a[8]
+    // Parts are an optional key, so that pages of both ages can race together.
+    c.harm=unpack(data.harm?.[i]??0)||c.harm
     c.reverse=c.u<-.045
     for(let j=0;j<4;j++){
       const w=c.wheels[j],v=a[10][j]

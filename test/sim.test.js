@@ -161,17 +161,18 @@ test('minor rail contact bounces, major impact launches and the marshal does not
     }
     assert.ok(c.offTrack && c.y > 0)
     stepRace(race, [], .8)
-    assert.ok(c.flipped && c.y === 0)
-    assert.equal(c.broken, speed === 5)
-    const elapsed = race.time, damage = c.damage, shell = c.shell
-    assert.ok(shell && shell.stopped && shell.y === 0)
+    assert.ok(c.flipped && c.y === 0 && !c.broken)
+    // At walking pace the shell stays on, at 18 km/h it flies off.
+    const elapsed = race.time, damage = c.damage, shell = c.shell, harm = structuredClone(c.harm)
+    assert.equal(!!shell, speed === 5)
+    assert.ok(!shell || (shell.stopped && shell.y === 0))
     recover(race, c)
     near(c.progress, progress)
     near(race.time, elapsed)
     near(c.speed + c.y + c.roll + c.pitch, 0)
     near(c.damage, damage)
     assert.equal(c.shell, shell)
-    assert.equal(c.broken, speed === 5)
+    assert.deepEqual(c.harm, harm)
     assert.ok(!c.offTrack && !c.flipped && c.repair > 0)
     stepRace(race, [{ throttle: 1 }], .25)
     near(c.progress, progress)
@@ -204,18 +205,24 @@ function hit(race, speed) {
   stepRace(race, [], .7)
 }
 
-test('progressive rail impacts knock off the shell, strip gears, then disable the servo until service', () => {
+test('head-on crashes knock off the shell, then strip the gears, and only service helps a broken car', () => {
   const race = createRace(straight, [{ model: 'ldrc' }])
   const [c] = race.cars
   assert.equal(pit(race, c), false)
   assert.ok(!c.repair && !c.resets)
-  for (let i = 1; i <= 3; i++) {
-    hit(race, 2)
-    assert.ok(c.shell && c.shell.stopped)
-    assert.equal(c.gearBroken, i >= 2)
-    assert.equal(c.broken, i === 3)
-    stepRace(race, [{ reset: true }], .75)
+  let bare = 0
+  for (let i = 1; !c.gearBroken; i++) {
+    assert.ok(i < 60 && !c.broken)
+    hit(race, 3.05)
+    if (c.shell) bare ||= i
+    if (!c.gearBroken) stepRace(race, [{ reset: true }], .75)
+    if (bare) assert.ok(c.shell && c.shell.stopped)
+    else assert.ok(!c.gearBroken)
   }
+  assert.ok(bare > 1)
+  c.harm.bent[0] = c.damage = 1
+  c.broken = true
+  stepRace(race, [{ reset: true }], .75)
   const progress = c.progress, elapsed = race.time
   stepRace(race, [{ throttle: 1, steer: 1 }], 1)
   near(c.progress, progress)
@@ -234,7 +241,8 @@ test('progressive rail impacts knock off the shell, strip gears, then disable th
 test('stripped gears still allow a slow staggered finish and a pit stop can replace a depleted battery', () => {
   const race = createRace(straight, [{ model: 'ldrc' }], 1)
   const [c] = race.cars
-  hit(race, 2.5)
+  c.harm.gears = 1
+  hit(race, 1.5)
   recover(race, c)
   assert.ok(c.gearBroken && !c.broken)
   c.progress = straight.length - 1

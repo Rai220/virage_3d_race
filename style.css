@@ -209,7 +209,8 @@ td:first-child,th:first-child{text-align:left}
  #axleChart{width:108px;top:64px}
 }
 #fpsReadout{left:var(--gap);top:calc(var(--gap) + 72px);font-weight:600;text-shadow:0 1px 3px #000}
-#speed{bottom:var(--gap);right:var(--gap);padding:12px 20px;text-align:right;line-height:1}
+#speed{bottom:var(--gap);right:var(--gap);padding:12px 20px;text-align:right;line-height:1;display:flex;align-items:center;gap:14px}
+#parts{height:52px;fill:none;stroke-width:2.4;stroke-linecap:round}
 #kmh{font:italic 38px/1 Russo,sans-serif}
 #damage{color:#ced6e3;font-size:12px;margin-top:5px}
 #telemetry{width:160px;left:50%;transform:translateX(-50%);bottom:var(--gap);display:grid;gap:7px}
@@ -237,6 +238,7 @@ td:first-child,th:first-child{text-align:left}
 #game:has(#touch:not([hidden])) #speed{right:50%;transform:translateX(50%);bottom:45px;padding:6px 12px}
 #game:has(#touch:not([hidden])) #kmh{font-size:22px}
 #game:has(#touch:not([hidden])) #damage{font-size:10px}
+#game:has(#touch:not([hidden])) #parts{height:34px}
 #cockpit{background:linear-gradient(#11161e 0%,#1f2831 7%,transparent 7.2%);box-shadow:inset 0 0 50px #10111680}
 #cockpit:before,#cockpit:after{content:'';position:absolute;left:0;inset-block:0;width:21vw;clip-path:polygon(0 70%,65% 0%,100% 0%,0 95%);background:linear-gradient(95deg,#0b0d15,#3b4351)}
 #cockpit:after{left:auto;right:0;transform:scaleX(-1)}
@@ -247,7 +249,7 @@ td:first-child,th:first-child{text-align:left}
  #game{--gap:10px}#stats{padding:8px 2px}#stats>div{padding:0 10px}#stats b{font-size:14px}#stats small{font-size:9px;letter-spacing:.4px}#place{font-size:18px}
  .gameTools{gap:4px}.gameTools button{height:39px;width:39px}
  #message{font-size:13px;padding:7px 10px;top:22%}#map{width:102px}
- #speed{padding:7px 11px;font-size:12px}#kmh{font-size:24px}#damage{font-size:10px}
+ #speed{padding:7px 11px;gap:9px;font-size:12px}#kmh{font-size:24px}#damage{font-size:10px}#parts{height:40px}
  #telemetry{width:99px}
  #game:has(#touch:not([hidden])) #map{top:64px;width:106px}
  #fpsReadout{top:58px;left:auto;right:12px;font-size:11px}

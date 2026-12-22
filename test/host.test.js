@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {pack,unpack} from '../damage.js'
 import {createRace,stepRace} from '../sim.js'
 import {fields,guestMotion,replayState,validFrame} from '../motion.js'
 import {commandTimeline} from '../timeline.js'
@@ -18,7 +19,7 @@ const source=['snapshot','receive','finishCount','tick','requestPitStop'].map(na
   assert.ok(from>0,'No '+start+' in main.js')
   return main.slice(from,main.indexOf('\n',from+1)+1)
 }).join('')
-const library={createRace,stepRace,fields,guestMotion,replayState,validFrame,getTrack,tracks}
+const library={createRace,stepRace,fields,guestMotion,replayState,validFrame,getTrack,tracks,pack,unpack}
 
 function page({player,ids,clock,send,read,track,painted=true}) {
   const settle=fn=>{settle.now();fn()}
@@ -180,7 +181,7 @@ test('host · recovery and pit buttons do nothing during the start lights',()=>{
 
 // Weave in circles with a changing throttle and no contacts. Compare what the
 // guest saw with what the host simulated for the same pedals, `late` ms before.
-function weave(delay){
+function weave(delay,harm={}){
   const pedals=t=>({steer:.5+.4*Math.sin(t/260),throttle:.3+.12*Math.sin(t/410),brake:0})
   const seen=[], real=[]
   let last
@@ -198,6 +199,9 @@ function weave(delay){
   }})
   const {draw}=pages[1]
   pages[1].view=()=>draw()
+  // The parked host stays out of the way.
+  pages[0].race.cars[0].z-=9
+  Object.assign(pages[0].race.cars[1].harm,harm)
   run(8400+delay)
   assert.ok(!real.some(r=>r.hit),'touched a wall')
   assert.ok(pages[0].race.cars[1].speed>.8,'too slow to judge')
@@ -218,6 +222,35 @@ test('guest · sees the own car exactly where the host will have it, at any dist
     if(process.env.TRACE)console.log(delay+' ms one way, 95% within '+typical.toFixed(1)+' mm')
     assert.ok(typical<6,delay+' ms one way: '+typical.toFixed(1)+' mm')
   }
+})
+
+test('guest · a damaged car goes where the host will have it too',()=>{
+  const harm={toe:[.03,.05,0,.01],bent:[0,.5,0,.2],gears:.7}
+  const typical=weave(90,harm)()
+  if(process.env.TRACE)console.log('damaged, 95% within '+typical.toFixed(1)+' mm')
+  assert.ok(typical<8,typical.toFixed(1)+' mm')
+})
+
+test('guest · learns the damage of every car part by part, and trusts only sane numbers',()=>{
+  const sent=[]
+  const {pages:[host,guest],run}=heat({onTick:(now,[,p])=>{
+    if(now%1000===0)sent.push(p.race.cars.map(c=>pack(c.harm)))
+  }})
+  run(4000)
+  assert.deepEqual(sent.at(-1),[0,0])
+  Object.assign(host.race.cars[0].harm,{dents:[.5,0,0,.25],clips:.4})
+  Object.assign(host.race.cars[1].harm,{toe:[.01,.02,0,0],gears:.35})
+  run(4200)
+  assert.deepEqual(guest.race.cars.map(c=>pack(c.harm)),host.race.cars.map(c=>pack(c.harm)))
+  // An older host sends no parts, a broken one nonsense. The race goes on.
+  const state=JSON.parse(JSON.stringify({t:'state',time:guest.race.time,cd:0,cars:guest.race.cars.map(c=>[
+    fields.map(k=>c[k]),c.laps,c.flipped,c.offTrack,c.broken,c.finished,c.gearBroken,c.inPit,c.empty,null,
+    c.wheels.map(()=>[0,0,0,0,0,0])])}))
+  guest.receive('host',{...state,harm:[[1,2,3],'all of it']})
+  assert.equal(guest.race.cars[0].harm.clips,.4,'nonsense must not replace the last good state')
+  guest.receive('host',{...state,harm:'?'})
+  guest.receive('host',state)
+  assert.ok(guest.race.cars.every(c=>pack(c.harm)===0))
 })
 
 test('guest · a very long way to the host never switches the prediction off',()=>{

@@ -4,6 +4,10 @@ const {min,max,abs,cos,sin,hypot,sign}=Math
 const radius=.010
 const clamp=(x,a,b)=>max(a,min(b,x))
 const inertia=b=>b.mass*(b.length*b.length+b.width*b.width)/12
+// The last contact, for the damage model: a point on the surface of the first
+// car and of the second one, both from their centres, in world axes. The
+// normal points from the first car into the second one or into the rail.
+export const contact={ax:0,az:0,bx:0,bz:0,nx:0,nz:0}
 
 // Normal points from A into B. A rail is the infinite-mass case. Solve for
 // velocity at the contact point, including the tangential velocity due to yaw.
@@ -88,7 +92,10 @@ export function carContact(a,A,b,B){
     }
   }
   const j=impulse(a,A,b,B,px,pz,nx,nz,.23,.31)
-  const wa=B.mass/(A.mass+B.mass)
+  const wa=B.mass/(A.mass+B.mass),half=depth*.5
+  contact.nx=nx;contact.nz=nz
+  contact.ax=px-a.x+nx*half;contact.az=pz-a.z+nz*half
+  contact.bx=px-b.x-nx*half;contact.bz=pz-b.z-nz*half
   a.x-=nx*depth*wa;a.z-=nz*depth*wa
   b.x+=nx*depth*(1-wa);b.z+=nz*depth*(1-wa)
   return j
@@ -108,6 +115,9 @@ export function railContact(c,b,p,width){
   const speed=c.vx*nx+c.vz*nz
   const closing=speed+lever*c.yawRate
   const hit=max(0,closing)/Math.sqrt(1+lever*lever*b.mass/inertia(b))
+  const reach=width*.5-abs(p.d)
+  contact.nx=nx;contact.nz=nz
+  contact.ax=nx*(reach+depth)+nz*lever;contact.az=nz*(reach+depth)-nx*lever
   if(speed>(b.suspension?2.22:1.65)&&hit>1.4){
     c.offTrack=true
     c.y=.001
@@ -124,7 +134,6 @@ export function railContact(c,b,p,width){
     c.yawRate*=.4
     return hit
   }
-  const reach=width*.5-abs(p.d)
   const px=c.x+nx*reach+nz*lever,pz=c.z+nz*reach-nx*lever
   impulse(c,b,null,null,px,pz,nx,nz,.22,.32)
   c.x-=nx*depth;c.z-=nz*depth;c.d=p.d-side*depth

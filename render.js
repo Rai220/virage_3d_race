@@ -3,6 +3,7 @@ import {clubHall,movingHall,clubCeiling,clubWalls} from './hall.js'
 import {createEffects} from './effects.js'
 // A tiny WebGL 1 renderer. Static geometry is baked once per track. All quantities in metres.
 import {PilotView} from './sight.js'
+import {askew} from './damage.js'
 import {specs} from './sim.js'
 import {transmitter,neighbour} from './pilot.js'
 const {cos,sin,PI,min,max}=Math
@@ -13,7 +14,7 @@ attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
 uniform vec3 eye,forward,right,up,pos,X,Y,Z;
 uniform vec2 lens,sticks;
 uniform float overview;
-uniform vec4 axle[4],travel;
+uniform vec4 axle[4],travel,lean,dent;
 uniform vec2 signalState;
 varying vec4 col; varying vec2 tex; varying float dist; varying vec3 lamp;
 void main() {
@@ -21,15 +22,17 @@ void main() {
   // One batch for all wheel assemblies. Turn about the kingpin (+Y),
   // roll about the local axle (+Z), then move with the suspension.
   if(tint.a>=5. && tint.a<9.){
-    vec4 a; float dy;
-    if(tint.a<5.5){a=axle[0];dy=travel.x;}
-    else if(tint.a<6.5){a=axle[1];dy=travel.y;}
-    else if(tint.a<7.5){a=axle[2];dy=travel.z;}
-    else {a=axle[3];dy=travel.w;}
+    vec4 a; float dy,tip;
+    if(tint.a<5.5){a=axle[0];dy=travel.x;tip=lean.x;}
+    else if(tint.a<6.5){a=axle[1];dy=travel.y;tip=lean.y;}
+    else if(tint.a<7.5){a=axle[2];dy=travel.z;tip=lean.z;}
+    else {a=axle[3];dy=travel.w;tip=lean.w;}
     vec3 hub=vec3(uv.x,.0125,uv.y);
     local-=hub;
     local.xy=mat2(a.y,-a.x,a.x,a.y)*local.xy;
     local.xz=mat2(a.w,a.z,-a.z,a.w)*local.xz;
+    // A bent knuckle lets the wheel lean about the length of the car.
+    local.yz=mat2(cos(tip),sin(tip),-sin(tip),cos(tip))*local.yz;
     local+=hub;local.y+=dy;
   }else if(tint.a==3.){
     // Wheel and finger motion around the right-facing local X axis.
@@ -37,6 +40,11 @@ void main() {
     local.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*local.yz;
     local.z+=sticks.y*uv.y;
   }
+  // Crushed corners of a shell: front left, front right, rear left, rear right.
+  // The field is bilinear, so lights and labels stay on the surface under them.
+  vec2 end=clamp((vec2(p.x,-p.x)-.030)/.052,0.,1.),flank=clamp(.5+vec2(-p.z,p.z)/.08,0.,1.);
+  float crush=dot(dent,vec4(end.x*flank,end.y*flank));
+  local-=vec3(sign(p.x)*.013,.0045,p.z*.17)*crush;
   vec3 w=pos+X*local.x+Y*local.y+Z*local.z;
   vec3 v=w-eye;
   float d=dot(v,forward);
@@ -46,6 +54,8 @@ void main() {
   if(tint.a==4. || tint.a==9.){
     // Project overhead luminaires onto the shell and tinted glazing.
     vec3 n=X*uv.x+Y*sqrt(max(0.,1.-dot(uv,uv)))+Z*uv.y;
+    // For the scratches on a crushed corner.
+    lamp=vec3(p.x*5.,(p.y+p.z)*30.,crush);
     vec3 r=reflect(normalize(v),n);
     tex=(w.xz+r.xz*1.72/(.42+abs(r.y)))*vec2(.51,.64);
     col.a=tint.a==4.?3.:4.;
@@ -102,6 +112,16 @@ void main(){
     float light=(1.-smoothstep(.08,.24,band.x))*(1.-smoothstep(.026,.106,band.y));
     float glass=step(3.5,col.a);
     float strength=.5+.5*cos(tex.y*6.28);
+    float worn=(1.-glass)*lamp.z;
+    if(worn>.01){
+      // Crumpled plastic breaks the reflections up, scratches show it bare.
+      vec2 rub=fract(lamp.xy),fold=fract(lamp.xy*vec2(1.7,.23));
+      float grit=texture2D(atlas,vec2(rub.x*.48+.01,rub.y*.175+.82)).r;
+      float rough=texture2D(atlas,vec2(fold.x*.48+.01,fold.y*.175+.82)).r;
+      float bare=smoothstep(1.04-.62*worn,1.16-.62*worn,grit+.5*rough);
+      c=mix(c*(1.-.35*worn*rough),vec3(.36,.36,.37)+.2*c,bare*.9);
+      light*=1.-worn*rough;strength*=1.-worn*rough;
+    }
     c+=vec3(.81,.91,1.)*(light*(.16+.25*glass)+(.034+.078*glass)*strength);
     // A small dim lamp, its glare in the tinted glass and a trace of red on the cabin.
     float r=dot(lamp.xy,lamp.xy);
@@ -480,7 +500,7 @@ export function createRenderer(canvas){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
   makeAtlas(gl)
-  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] signalState lift tag'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
+  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] signalState lift tag lean dent'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
   const attrs=['p','tint','uv'].map(s=>gl.getAttribLocation(program,s))
   attrs.forEach(i=>gl.enableVertexAttribArray(i))
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL)
@@ -494,15 +514,18 @@ export function createRenderer(canvas){
   let hallSet,hallMov,hallCeiling,clubRoom
   let radio=[],people=[]
   const pilotMeshes=[]
-  const spin=new Float32Array(16),stroke=new Float32Array(4)
+  const spin=new Float32Array(16),stroke=new Float32Array(4),tilt=new Float32Array(4)
   function poseWheels(car){
     for(let i=0;i<4;i++){
-      const w=car.wheels[i]
+      const w=car.wheels[i],bent=car.harm.bent[i],side=i%2?1:-1
+      // A bent axle wobbles once per turn. A broken knuckle folds under the car.
+      const wobble=bent<1?.10*bent:0,angle=w.angle+wobble*cos(w.spin)+(bent<1?0:.42*side)
       spin[i*4]=sin(w.spin);spin[i*4+1]=cos(w.spin)
-      spin[i*4+2]=sin(w.angle);spin[i*4+3]=cos(w.angle)
+      spin[i*4+2]=sin(angle);spin[i*4+3]=cos(angle)
       stroke[i]=w.travel
+      tilt[i]=wobble*sin(w.spin)-side*(bent<1?.24*bent:.62)
     }
-    gl.uniform4fv(u['axle[0]'],spin);gl.uniform4fv(u.travel,stroke)
+    gl.uniform4fv(u['axle[0]'],spin);gl.uniform4fv(u.travel,stroke);gl.uniform4fv(u.lean,tilt)
   }
   function bake(m,persistent=false){
     const b=gl.createBuffer()
@@ -659,9 +682,13 @@ export function createRenderer(canvas){
         draw(models[i].chassis,b.x,b.y+b.heave,b.z,b.yaw,b.pitch,b.roll,b.shell?.015:.029)
       }
       if(b.shell||i!==index||cam!==1){
-        const s=b.shell||b
+        // A shell with loose mounts sits askew and rattles on the move.
+        const s=b.shell||b,skew=askew(b),rattle=skew*min(1,b.speed)*sin(race.time*61+i)
         gl.uniform1f(u.tag,b.shell?0:1)
-        draw(models[i].shell,s.x,s.y+(s.heave||0),s.z,s.yaw,s.pitch,s.roll,.029)
+        gl.uniform4fv(u.dent,b.harm.dents)
+        draw(models[i].shell,s.x,s.y+(s.heave||0),s.z,
+          s.yaw+.13*skew+.012*rattle,s.pitch,s.roll+.10*skew+.02*rattle,.029)
+        gl.uniform4f(u.dent,0,0,0,0)
       }
     }
     if(!low)effects.render(race,dt,cam,sceneView)

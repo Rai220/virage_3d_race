@@ -69,7 +69,7 @@ export function stepBattery(c, input, dt) {
   // one-wheel spin. Use the previous contact solve to avoid a feedback loop.
   const k = cfg.drive === 'rwd' ? 2 : 0
   const shaft = c.wheels ? .5 * (c.wheels[k].treadSpeed + c.wheels[k+1].treadSpeed) : (c.u || 0)
-  const emf = Math.sign(gas) * shaft / (ratedSpeed(cfg) * (1 - .22 * (c.damage || 0)))
+  const emf = Math.sign(gas) * shaft / ratedSpeed(cfg)
   const ref = 4 * p.cells
   const sag = 1 + .55 * Math.max(0, 1 - c.soc / .25)
   const resistance = p.r0 * sag

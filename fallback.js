@@ -1,4 +1,5 @@
 // Canvas 2D for devices without WebGL. Paint the course only on setup or line changes.
+import {askew} from './damage.js'
 import {specs} from './sim.js'
 
 // Club track is defined by its two actual boundaries. Both shapes are baked
@@ -196,22 +197,27 @@ export function createFallback(canvas) {
     rect(c.y>.02?'#11161f66':'#11161fcc',-82,-35,168,84)
     g.scale(1+c.y, (1+c.y)*Math.max(.32,Math.abs(Math.cos(c.roll))))
     if(c.wheels)for(const [i,w] of c.wheels.entries()){
+      const side=i%2?1:-1,bent=c.harm.bent[i]
       g.save()
-      g.translate((i<2?1:-1)*b.wheelbase*500,(i%2?1:-1)*37)
-      g.rotate(w.angle)
-      rect('#0c1017',-13,-6,26,12)
+      g.translate((i<2?1:-1)*b.wheelbase*500,side*(37+4*bent))
+      // A bent wheel leans out from under the car, a broken one folds aside.
+      g.rotate(w.angle+(bent<1?0:.42*side))
+      rect('#0c1017',-13,-6-2*bent,26,12+4*bent)
       rect('#626977',-9+Math.sin(w.spin)*5,-5,2,10)
       g.restore()
     }
+    const dents=c.harm&&!c.shell?c.harm.dents:[0,0,0,0]
+    if(c.wheels&&!c.shell)g.rotate(.13*askew(c))
+    // Each corner of the shell is two points. A crash pushes them in.
+    const corners=[[82,30,57,40],[-66,40,-79,32],[-79,-32,-66,-40],[57,-40,82,-30]].map((p,k)=>{
+      const d=dents[[1,3,2,0][k]],n=k<1||k>2?1:-1,m=k<2?1:-1
+      return [p[0]-15*d*n,p[1]-7*d*m,p[2]-15*d*n,p[3]-7*d*m]
+    })
     g.beginPath()
-    g.moveTo(-79,-32)
-    g.lineTo(-66,-40)
-    g.lineTo(57,-40)
-    g.lineTo(82,-30)
-    g.lineTo(82,30)
-    g.lineTo(57,40)
-    g.lineTo(-66,40)
-    g.lineTo(-79,32)
+    for(const [x1,z1,x2,z2] of corners){
+      g.lineTo(x1,z1)
+      g.lineTo(x2,z2)
+    }
     g.closePath()
     g.strokeStyle = local ? '#fff' : '#101723'
     g.lineWidth = local ? 7 : 4
@@ -227,6 +233,20 @@ export function createFallback(canvas) {
         g.fill()
       }
     }
+    // Bare plastic where the paint is gone.
+    corners.forEach(([x1,z1,x2,z2],k)=>{
+      const d=dents[[1,3,2,0][k]]
+      if(d<.03||c.flipped)return
+      g.beginPath()
+      g.moveTo(x1,z1)
+      g.lineTo(x2,z2)
+      g.lineTo((x1+x2)*.5-Math.sign(x1)*(8+16*d),(z1+z2)*.5-Math.sign(z1)*(5+8*d))
+      g.closePath()
+      g.globalAlpha=Math.min(.85,.25+.7*d)
+      g.fillStyle='#8a8a8c'
+      g.fill()
+      g.globalAlpha=1
+    })
     const dark = '#142130'
     rect(dark,-62,-30,27,60)
     rect(dark,7,-33,32,66)
@@ -299,7 +319,7 @@ export function createFallback(canvas) {
     g.lineWidth = 1/zoom
     g.stroke()
     g.drawImage(map,left,top,width,depth)
-    for(const b of race.cars)if(b.shell)car({...b.shell,config:b.config},false,zoom)
+    for(const b of race.cars)if(b.shell)car({...b.shell,config:b.config,harm:b.harm},false,zoom)
     race.cars.forEach((b,i)=>{if (index!==i) car(b,false,zoom)})
     if (ghost) {
       g.globalAlpha = .38

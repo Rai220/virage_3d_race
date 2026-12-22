@@ -24,7 +24,7 @@ window.pitState = () => {
   const {damage,soc,inPit,repair,resets,progress,offTrack,broken,gearBroken,speed,y}=c
   return {track:race.track.id, length:race.track.length, time:race.time, countdown,
     damage,soc,inPit,repair,resets,progress,offTrack,broken,gearBroken,speed,y,
-    lostShell:!!c.shell,armed:pad.armed}
+    lostShell:!!c.shell,harm:JSON.stringify(c.harm),armed:pad.armed}
 }
 """
 
@@ -64,6 +64,7 @@ def check(page, url):
         start = state()
         assert start['track']=='virage' and 11 < start['length'] < 12
         assert start['soc']==.5 and not start['damage'] and not start['resets']
+        intact = start['harm']
         wait('pitState().time > 0 && pitState().armed', timeout=16000)
         assert '50,0%' in page.inner_text('#batteryData')
 
@@ -71,13 +72,15 @@ def check(page, url):
         keys.down('w')
         try:
             wait('pitState().speed > .6')
-            wait('pitState().damage > .01')
+            wait('pitState().damage > 0')
         finally:
             keys.up('w')
         wait('pitState().y === 0 && pitState().speed < .05')
         hit = state()
-        assert hit['damage'] > .01 and hit['soc'] < .5
-        assert page.is_visible('#pitButton')
+        # The nose is scratched, and the instruments say so.
+        assert hit['damage'] > 0 and hit['harm'] != intact and hit['soc'] < .5
+        assert page.inner_text('#damage') == 'Царапины на кузове' and page.is_visible('#parts')
+        assert 'Боксы · 9 с' in page.inner_text('#pitButton')
 
         keys.press('r')
         wait('pitState().resets === 1 && pitState().repair > 0')
@@ -87,7 +90,7 @@ def check(page, url):
         assert not recovered['inPit'] and not recovered['offTrack']
         assert recovered['damage'] == hit['damage']
         assert 0 <= hit['soc'] - recovered['soc'] < .001
-        for key in ('broken', 'gearBroken', 'lostShell'):
+        for key in ('broken', 'gearBroken', 'lostShell', 'harm'):
             assert recovered[key] == hit[key]
 
         if command == 'gamepad B':
@@ -107,6 +110,7 @@ def check(page, url):
         assert done['time'] - servicing['time'] >= servicing['repair'] - 1e-5
         assert done['resets'] == 2 and abs(done['progress'] - recovered['progress']) < .001
         assert not any(done[k] for k in ('damage','broken','gearBroken','lostShell'))
+        assert done['harm'] == intact and page.is_hidden('#parts')
         assert done['soc'] >= .999 and '100,0%' in page.inner_text('#batteryData')
         assert page.is_hidden('#pitButton')
         print(f"{command}: R kept {hit['damage']:.1%} damage, service restored health and charge "

@@ -25,6 +25,7 @@
 <link rel="modulepreload" href="sim.js">
 <link rel="modulepreload" href="dynamics.js">
 <link rel="modulepreload" href="impacts.js">
+<link rel="modulepreload" href="damage.js">
 <link rel="modulepreload" href="hall.js">
 <link rel="modulepreload" href="club.js">
 <link rel="modulepreload" href="effects.js">
@@ -131,7 +132,14 @@
     <div id="map"><canvas width="396" height="246"></canvas></div>
     <div id="linkState" hidden role="status"></div><div id="message"></div><div id="count"></div>
     <div id="battery"><div><span id="chargeBar"><b></b></span><strong id="volts"></strong><small id="cells"></small></div><div id="batteryData"></div><div id="motorHeat"><span>Мотор</span><strong id="motorTemp"></strong></div></div>
-    <div id="speed"><div><span id="kmh"></span> км/ч</div><div id="damage"></div></div>
+    <div id="speed">
+      <svg id="parts" viewBox="0 0 34 52" aria-hidden="true" hidden>
+        <path class="rod" d="M4 13h26"/><circle class="gear" cx="17" cy="40" r="4"/>
+        <g class="shell"><path class="corner0" d="M17 2h-6q-5 1-5 9v15"/><path class="corner1" d="M17 2h6q5 1 5 9v15"/><path class="corner2" d="M17 50h-8q-3 0-3-4v-20"/><path class="corner3" d="M17 50h8q3 0 3-4v-20"/></g>
+        <rect class="wheel0" x="1.5" y="8" width="5" height="10" rx="1.5"/><rect class="wheel1" x="27.5" y="8" width="5" height="10" rx="1.5"/><rect class="wheel2" x="1.5" y="35" width="5" height="10" rx="1.5"/><rect class="wheel3" x="27.5" y="35" width="5" height="10" rx="1.5"/>
+      </svg>
+      <div><div><span id="kmh"></span> км/ч</div><div id="damage"></div></div>
+    </div>
     <div id="spectator" hidden>
       <button id="watchPrev" aria-label="Предыдущий пилот" title="Предыдущий пилот (←)"><i data-icon="left"></i></button>
       <div class="watchLabel" aria-live="polite">
