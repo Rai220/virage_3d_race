@@ -267,6 +267,12 @@ export function makeKit(wl){
     brace.box(0,0,0,99,1.8,7,gold,.95)
     for(let k of [-1,1])brace.box(k*43,0,0,14,1.6,21,gold,.93)
   }
+  // Lap timing tag of the club. Its dim red lamp shines up through the windscreen.
+  const tag=part(11,wl?[12,35,0]:[12,26,-6],wl?[34,92,2]:[26,68,8])
+  tag.box(0,0,0,15,3.4,10,black)
+  tag.box(-3,1.8,0,6,.4,7,white)
+  tag.rod([3.5,1.7,0],[3.5,3.6,0],1.5,0xff3c2c,2)
+  tag.cable(wl?[[-7,0,2],[-11,-1,4],[-14,-2,6]]:[[-7,0,-1],[-11,0,-5],[-17,-3,-8]],red,.45)
   pin(11,plus(boardPos,[0,4,4]),[-3,58,-5])
   const shell=part(12,O,[0,99,0])
   const meshData=body({model:wl?'wltoys':'ldrc',color:wl?'#2374f5':'#ffc013'},0).shell.buf

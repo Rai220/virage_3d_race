@@ -6,6 +6,8 @@ import {PilotView} from './sight.js'
 import {specs} from './sim.js'
 import {transmitter,neighbour} from './pilot.js'
 const {cos,sin,PI,min,max}=Math
+// Red lamp of the lap timing tag, under the windscreen.
+const TAG=[.012,.029,0]
 const vs=`
 attribute vec3 p; attribute vec4 tint; attribute vec2 uv;
 uniform vec3 eye,forward,right,up,pos,X,Y,Z;
@@ -13,7 +15,7 @@ uniform vec2 lens,sticks;
 uniform float overview;
 uniform vec4 axle[4],travel;
 uniform vec2 signalState;
-varying vec4 col; varying vec2 tex; varying float dist;
+varying vec4 col; varying vec2 tex; varying float dist; varying vec3 lamp;
 void main() {
   vec3 local=p;
   // One batch for all wheel assemblies. Turn about the kingpin (+Y),
@@ -39,7 +41,7 @@ void main() {
   vec3 v=w-eye;
   float d=dot(v,forward);
   gl_Position=vec4(dot(v,right)*lens.x,dot(v,up)*lens.y,d*1.0004-mix(.012,.28,overview),d);
-  col=tint; tex=uv; dist=d*(1.-overview);
+  col=tint; tex=uv; dist=d*(1.-overview); lamp=vec3(9.);
   if(tint.a>2.5)col.a=0.;
   if(tint.a==4. || tint.a==9.){
     // Project overhead luminaires onto the shell and tinted glazing.
@@ -48,6 +50,21 @@ void main() {
     tex=(w.xz+r.xz*1.72/(.42+abs(r.y)))*vec2(.51,.64);
     col.a=tint.a==4.?3.:4.;
     col.rgb*=.91+.11*cos(w.x*3.5+w.z*1.6)+.06*cos(w.z*5.8-w.x*1.7);
+    if(tint.a==9.){
+      // The lamp of the timing tag stands on the chassis. Find in centimetres how
+      // far from it the eye looks through this pane, and how close the cabin is.
+      // From the drivers' stand the lamp still covers about a pixel.
+      vec3 bulb=vec3(${TAG.map(x=>x.toFixed(4))}),b=pos+X*bulb.x+Y*bulb.y+Z*bulb.z-eye;
+      vec3 q=normalize(vec3(dot(v,X),dot(v,Y),dot(v,Z)));
+      vec2 seen=vec2(dot(v,right),dot(v,up))*dot(b,forward)/d;
+      lamp.xy=100.*(seen-vec2(dot(b,right),dot(b,up)))*min(1.,lens.y/d);
+      lamp.z=100.*length(local-bulb+.045*q);
+      if(uv.x<-.3){
+        // The roof hides it from behind. There is only its light on the motor casing.
+        vec2 top=local.xz+q.xz*(.027-local.y)/min(q.y,-.02);
+        lamp=vec3(100.*(top.x+.036)*.3,100.*top.y,-.7*lamp.z);
+      }
+    }
   }else if(tint.a==13.){
     // Timing loop: red countdown, green start, then a short amber pulse on a lap.
     float on=step(uv.x,signalState.x);
@@ -62,8 +79,8 @@ void main() {
 }`
 const fs=`
 precision mediump float;
-varying vec4 col; varying vec2 tex; varying float dist;
-uniform sampler2D atlas; uniform float ghost;
+varying vec4 col; varying vec2 tex; varying float dist; varying vec3 lamp;
+uniform sampler2D atlas; uniform float ghost,tag;
 uniform float lift;
 void main(){
   vec3 c=col.rgb;
@@ -86,6 +103,9 @@ void main(){
     float glass=step(3.5,col.a);
     float strength=.5+.5*cos(tex.y*6.28);
     c+=vec3(.81,.91,1.)*(light*(.16+.25*glass)+(.034+.078*glass)*strength);
+    // A small dim lamp, its glare in the tinted glass and a trace of red on the cabin.
+    float r=dot(lamp.xy,lamp.xy);
+    c+=vec3(1.,.09,.05)*(glass*tag*(.75*exp(-r*14.)*step(0.,lamp.z)+.30/(1.+r*3.)+.36/(1.+lamp.z*lamp.z*.2)));
   }else if(col.a>1.5){
     c*=texture2D(atlas,tex).rgb;
   }else if(col.a>.5){
@@ -430,6 +450,8 @@ export function body(c,index){
   chassis.box(-.017,.009,.008,.033,.018,.025,0x9babbc)
   chassis.box(.042,.009,.009,.027,.01,.024,0x227862)
   chassis.box(0,.013,0,.106,.004,.005,0xdfdbcc)
+  chassis.box(TAG[0],.0235,0,.017,.0035,.011,0x14171d)
+  chassis.box(TAG[0],.027,0,.0038,.0025,.0038,0xff3626)
   for(let k of [-1,1]){
     chassis.box(.051*k,.010,0,.012,.007,.074,0x272632)
     chassis.box(.074*k,.006,0,.009,.006,.074,0x171925)
@@ -458,7 +480,7 @@ export function createRenderer(canvas){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
   gl.useProgram(program)
   makeAtlas(gl)
-  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] signalState lift'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
+  const u=Object.fromEntries('eye forward right up lens pos X Y Z overview ghost sticks travel axle[0] signalState lift tag'.split(' ').map(s=>[s,gl.getUniformLocation(program,s)]))
   const attrs=['p','tint','uv'].map(s=>gl.getAttribLocation(program,s))
   attrs.forEach(i=>gl.enableVertexAttribArray(i))
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL)
@@ -638,6 +660,7 @@ export function createRenderer(canvas){
       }
       if(b.shell||i!==index||cam!==1){
         const s=b.shell||b
+        gl.uniform1f(u.tag,b.shell?0:1)
         draw(models[i].shell,s.x,s.y+(s.heave||0),s.z,s.yaw,s.pitch,s.roll,.029)
       }
     }

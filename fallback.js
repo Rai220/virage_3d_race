@@ -218,6 +218,15 @@ export function createFallback(canvas) {
     g.stroke()
     g.fillStyle = c.flipped ? '#171d24' : c.config.color
     g.fill()
+    // The dim red lamp of the lap timing tag stays on the chassis.
+    function lamp() {
+      if (c.wheels) for (const [r,color] of [[14,'#ff241a38'],[8,'#ff241a60'],[3.6,'#ff5a48']]) {
+        g.fillStyle = color
+        g.beginPath()
+        g.arc(14,0,r,0,7)
+        g.fill()
+      }
+    }
     const dark = '#142130'
     rect(dark,-62,-30,27,60)
     rect(dark,7,-33,32,66)
@@ -228,6 +237,7 @@ export function createFallback(canvas) {
       rect('#19212c',-72,-34,144,68)
       rect('#9aa2ae',-30,-25,40,18)
       rect(c.config.color,-21,3,56,21)
+      lamp()
       g.restore()
       return
     }
@@ -237,6 +247,7 @@ export function createFallback(canvas) {
       g.restore()
       return
     }
+    lamp()
     rect('white',-31,-17,34,34)
     g.translate(-14,0)
     g.rotate(Math.PI/2)
