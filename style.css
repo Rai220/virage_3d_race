@@ -23,21 +23,30 @@ header{height:var(--head);border-bottom:1px solid var(--rule);background:#0d0f13
 .brand img{width:53px}
 .brand small{display:block;font:650 10px/1 Golos,sans-serif;letter-spacing:2.1px;margin-top:6px;color:var(--dim)}
 nav{height:100%;display:flex;gap:clamp(18px,2.4vw,46px);align-items:center;white-space:nowrap}
-nav button{height:100%;border-radius:0;font-size:16px;color:#b6bdc8;position:relative}
+.timing-short{display:none}
+nav .timing-link{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:600}
+nav .timing-link:hover,nav .timing-link:focus-visible{color:var(--accent)}
+nav button,nav .timing-link{height:100%;border-radius:0;font-size:16px;color:#b6bdc8;position:relative}
 nav button.active,#explore i{color:var(--accent)}
 .carLimit{display:flex;align-items:center;gap:7px;font-weight:600;color:var(--accent);font-size:clamp(14px,1.25vw,20px);white-space:nowrap;text-shadow:0 1px 4px #000}
-@media(min-width:921px) and (max-width:1300px){
+@media(min-width:921px) and (max-width:1480px){
   nav{gap:18px}
-  nav button{font-size:14px;gap:6px}
+  nav button,nav .timing-link{font-size:14px;gap:6px}
 }
-@media(max-width:1080px){.wideName{display:none}}
-@media(max-width:590px){
+@media(max-width:1200px){.wideName{display:none}}
+@media(min-width:921px) and (max-width:1060px){
+  header nav{gap:14px}
+  header nav i[data-icon]{display:none}
+}
+@media(max-width:735px){
   header nav{gap:4px;justify-content:space-between;height:59px}
-  header nav button{font-size:clamp(10px,3vw,13px);gap:4px;flex-direction:column;padding-inline:4px}
+  header nav button,header nav .timing-link{font-size:clamp(10px,3vw,13px);gap:4px;flex-direction:column;padding-inline:4px}
+  header nav .timing-link{height:auto}
   header nav i svg{width:19px;height:19px}
   header .active:after{left:0;right:0}
   .carLimit{font-size:13px;gap:4px}
 }
+@media(max-width:460px){.timing-full{display:none}.timing-short{display:inline}}
 @media(max-width:365px){.carLimit i{display:none}}
 nav button.active:after{content:'';position:absolute;height:3px;background:var(--accent);bottom:0;left:-6px;right:-6px}
 .tools{display:flex;align-items:center;gap:10px}
@@ -153,7 +162,7 @@ td:first-child,th:first-child{text-align:left}
  .label{margin-bottom:7px}.row{min-height:48px}.start{min-height:50px}.seg button{padding:9px 5px}
  .hero img{width:min(92%,127vh);top:54%}
 }
-@media(max-width:1100px){
+@media(max-width:1150px){
  :root{--edge:28px}
  nav{gap:24px}.brand{font-size:24px}.brand img{width:43px}.brand small{font-size:9px;letter-spacing:1.3px}
  nav button{font-size:14px}.tools{gap:2px}
@@ -296,7 +305,7 @@ td:first-child,th:first-child{text-align:left}
 #pitButton kbd{border:1px solid #ffffff60;padding:2px 5px;border-radius:5px;font:600 12px Golos,sans-serif;color:white}
 #game:has(#touch:not([hidden])) #pitButton kbd{display:none}
 .pilot #telemetry{bottom:calc(var(--gap) + 100px);left:auto;right:var(--gap);transform:none}
-@media(min-width:921px) and (max-width:1240px){
+@media(min-width:921px) and (max-width:1300px){
  .tools .usb{padding-inline:10px;font-size:0;gap:0}.tools .usb svg{width:20px;height:20px}
  .tools .usb:after{content:'Пульт';font-size:14px;margin-left:6px}
  #tune{font-size:13px;padding-inline:11px}
